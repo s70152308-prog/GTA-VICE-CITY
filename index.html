@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Порт-Аврора 3D: Неоновый берег</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 3D-мир (WebGL2) -->
+  <canvas id="gl"></canvas>
+  <!-- Интерфейс поверх 3D (Canvas 2D) -->
+  <canvas id="hud"></canvas>
+
+  <!-- Стартовый экран -->
+  <div id="startScreen" class="overlay">
+    <div class="panel">
+      <h1>ПОРТ-АВРОРА</h1>
+      <h2>неоновый берег · 1986</h2>
+      <p class="story">Кай Ворон вернулся в город пальм, неона и больших денег. Пора занять своё место под солнцем.</p>
+      <div class="controls">
+        <div><b>WASD / Стрелки</b><span>ходить / рулить</span></div>
+        <div><b>Мышь</b><span>обзор камерой</span></div>
+        <div><b>Shift</b><span>бег</span></div>
+        <div><b>ЛКМ / Пробел</b><span>стрелять (в машине пробел — ручник)</span></div>
+        <div><b>ПКМ</b><span>прицелиться</span></div>
+        <div><b>Q / E / колёсико</b><span>пешком — сменить оружие</span></div>
+        <div><b>Q / E в машине</b><span>фары / клаксон (у полиции и скорой E — сирена)</span></div>
+        <div><b>V</b><span>вид из салона / снаружи</span></div>
+        <div><b>F</b><span>сесть (с водителем — угон: открыть дверь, выкинуть) / выйти</span></div>
+        <div><b>R</b><span>сменить радиостанцию в машине</span></div>
+        <div><b>Самолёт ✈</b><span>W/S — газ, A/D — поворот, Пробел — вверх, Shift — вниз</span></div>
+        <div><b>Вертолёт</b><span>Пробел — вверх, Shift — вниз, W/S — вперёд/назад, A/D — поворот</span></div>
+        <div><b>Лодка ⚓</b><span>W/S — газ, A/D — руль (причал «Лазурь» у аэропорта)</span></div>
+        <div><b>F дома</b><span>у кровати — поспать, на корте — теннис</span></div>
+        <div><b>1–8</b><span>покупка в магазине «Арсенал»</span></div>
+        <div><b>Esc</b><span>пауза</span></div>
+      </div>
+      <button id="startBtn">ИГРАТЬ</button>
+      <p class="hint">Чит-коды набирайте прямо во время игры (раскладка не важна). SDFG — весь арсенал оружия. Аэропорт — на юге города, въезд только через большие ворота: подъедьте — они откроются сами.</p>
+    </div>
+  </div>
+
+  <!-- Экран паузы -->
+  <div id="pauseScreen" class="overlay hidden">
+    <div class="panel">
+      <h1>ПАУЗА</h1>
+      <div class="controls">
+        <div><b>WASD / Мышь</b><span>движение и обзор</span></div>
+        <div><b>ЛКМ / ПКМ</b><span>стрелять / прицелиться</span></div>
+        <div><b>F</b><span>сесть / выйти из машины</span></div>
+        <div><b>Q / E</b><span>оружие · в машине: фары / клаксон</span></div>
+        <div><b>V</b><span>вид из салона</span></div>
+        <div><b>R</b><span>радио в машине</span></div>
+      </div>
+      <p class="hint">Кликните здесь, чтобы продолжить</p>
+    </div>
+  </div>
+
+  <!-- Порядок важен: сначала движок, потом игра -->
+  <script src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,135 @@
+/* ===== Общие стили ===== */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  font-family: "Trebuchet MS", Arial, sans-serif;
+  user-select: none;
+}
+
+#gl, #hud {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  cursor: crosshair;
+}
+
+#gl {
+  z-index: 0;
+}
+
+#hud {
+  z-index: 1;
+}
+
+/* ===== Оверлеи (старт и пауза) ===== */
+.overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(255, 95, 162, 0.35), rgba(20, 5, 40, 0.75));
+  z-index: 10;
+}
+
+.overlay.hidden {
+  display: none;
+}
+
+.panel {
+  width: min(640px, 92vw);
+  padding: 32px 36px;
+  border: 3px solid #ff5fa2;
+  border-radius: 14px;
+  background: rgba(10, 10, 20, 0.9);
+  box-shadow: 0 0 40px rgba(255, 180, 40, 0.35);
+  color: #eee;
+  text-align: center;
+}
+
+.panel h1 {
+  font-size: 54px;
+  letter-spacing: 6px;
+  color: #ff5fa2;
+  text-shadow: 4px 4px 0 #a01050, 8px 8px 0 #000;
+  font-style: italic;
+}
+
+.panel h2 {
+  margin: 4px 0 14px;
+  font-size: 20px;
+  letter-spacing: 8px;
+  color: #ff5fa2;
+  text-transform: uppercase;
+}
+
+.story {
+  margin-bottom: 18px;
+  color: #bbb;
+  font-size: 15px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-bottom: 22px;
+  text-align: left;
+}
+
+.controls div {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 15px;
+}
+
+.controls b {
+  color: #ff5fa2;
+}
+
+.controls span {
+  color: #ddd;
+}
+
+#startBtn {
+  padding: 14px 60px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(#ffdd55, #ff9900);
+  color: #200;
+  font-size: 26px;
+  font-weight: bold;
+  letter-spacing: 4px;
+  cursor: pointer;
+  box-shadow: 0 6px 0 #a05a00;
+  transition: transform 0.1s;
+}
+
+#startBtn:hover {
+  transform: scale(1.05);
+}
+
+#startBtn:active {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #a05a00;
+}
+
+.hint {
+  margin-top: 16px;
+  color: #999;
+  font-size: 13px;
+}
