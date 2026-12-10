@@ -2,8 +2,12 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#0a0a1e">
   <title>Порт-Аврора 3D: Неоновый берег</title>
+  <meta name="claude:search" content="Трёхмерная игра с открытым миром в неоновом приморском городе 1980-х: ходи пешком, угоняй и води машины, летай на самолётах и вертолётах, плавай на лодках и живи в своём особняке. Яркая low-poly графика с пальмами и закатами. Работает на компьютере (клавиатура и мышь) и на телефоне (сенсорный джойстик и кнопки).">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,14 +22,28 @@
       <h1>ПОРТ-АВРОРА</h1>
       <h2>неоновый берег · 1986</h2>
       <p class="story">Кай Ворон вернулся в город пальм, неона и больших денег. Пора занять своё место под солнцем.</p>
-      <div class="controls">
+      <div id="netBox">
+        <div class="netTitle">🌐 Игра с другом онлайн</div>
+        <input id="nickInput" maxlength="16" placeholder="Ваше имя в игре" autocomplete="off">
+        <div id="netStatus">Проверяю онлайн…</div>
+      </div>
+      <div class="controls mobileOnly">
+        <div><b>Левый джойстик</b><span>ходить / рулить (до упора — бег)</span></div>
+        <div><b>Правая часть экрана</b><span>веди пальцем — поворот камеры</span></div>
+        <div><b>🔫 / 🎯</b><span>стрелять / прицелиться</span></div>
+        <div><b>F</b><span>сесть, выйти, поспать, теннис</span></div>
+        <div><b>Кнопки в машине</b><span>тормоз, фары, сигнал или сирена, вид, радио</span></div>
+        <div><b>Самолёт и вертолёт</b><span>⬆ вверх, ⬇ вниз, джойстик — газ и поворот</span></div>
+        <div><b>⏸</b><span>пауза (там же поле для чит-кодов)</span></div>
+      </div>
+      <div class="controls desktopOnly">
         <div><b>WASD / Стрелки</b><span>ходить / рулить</span></div>
         <div><b>Мышь</b><span>обзор камерой</span></div>
         <div><b>Shift</b><span>бег</span></div>
         <div><b>ЛКМ / Пробел</b><span>стрелять (в машине пробел — ручник)</span></div>
         <div><b>ПКМ</b><span>прицелиться</span></div>
         <div><b>Q / E / колёсико</b><span>пешком — сменить оружие</span></div>
-        <div><b>Q / E в машине</b><span>фары / клаксон (у полиции и скорой E — сирена)</span></div>
+        <div><b>Q / E в машине</b><span>фары / сигнал — машины впереди уступают полосу (у полиции и скорой E — сирена)</span></div>
         <div><b>V</b><span>вид из салона / снаружи</span></div>
         <div><b>F</b><span>сесть (с водителем — угон: открыть дверь, выкинуть) / выйти</span></div>
         <div><b>R</b><span>сменить радиостанцию в машине</span></div>
@@ -34,10 +52,12 @@
         <div><b>Лодка ⚓</b><span>W/S — газ, A/D — руль (причал «Лазурь» у аэропорта)</span></div>
         <div><b>F дома</b><span>у кровати — поспать, на корте — теннис</span></div>
         <div><b>1–8</b><span>покупка в магазине «Арсенал»</span></div>
+        <div><b>TAB</b><span>карта: колёсико — масштаб, клик — метка</span></div>
+        <div><b>G</b><span>онлайн: переместиться к другу</span></div>
         <div><b>Esc</b><span>пауза</span></div>
       </div>
       <button id="startBtn">ИГРАТЬ</button>
-      <p class="hint">Чит-коды набирайте прямо во время игры (раскладка не важна). SDFG — весь арсенал оружия. Аэропорт — на юге города, въезд только через большие ворота: подъедьте — они откроются сами.</p>
+      <p class="hint">Чит-коды набирайте прямо во время игры (раскладка не важна). SDFG — весь арсенал оружия. Аэропорт — на юге города, въезд только через большие ворота: подъедьте — они откроются сами. Карта огромная: четыре города — Порт-Аврора, Нью-Аврора, Сан-Ривьера с кольцевой дорогой и Южные Холмы. Между ними река и четыре моста, на кольцевой — тоннель «Горный», в Нью-Авроре — эстакада. На перекрёстках светофоры.</p>
     </div>
   </div>
 

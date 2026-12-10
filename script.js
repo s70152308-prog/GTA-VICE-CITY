@@ -11,6 +11,9 @@
 const S = 1 / 12;   // 1 пиксель симуляции = 1/12 метра (клетка 64 px ≈ 5.3 м)
 const glCanvas = document.getElementById('gl');
 const gl = glCanvas.getContext('webgl2', { antialias: true });
+// Телефон / планшет? (нужно с самого первого кадра)
+// телефонный режим — только если основной ввод пальцем и нет мыши (ноутбук с сенсорным экраном остаётся ПК)
+const IS_TOUCH = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches && navigator.maxTouchPoints > 0);
 if (!gl) alert('Ваш браузер не поддерживает WebGL2 — игра не сможет запуститься.');
 
 /* ===================== 1. МАТРИЦЫ ===================== */
@@ -160,11 +163,11 @@ void main() {
 // Земля (текстура карты)
 const GROUND_VS = `#version 300 es
 layout(location=0) in vec2 aPos;
-uniform mat4 uVP; uniform float uSize;
+uniform mat4 uVP; uniform float uSize; uniform vec2 uOrigin;
 out vec3 vWorld; out vec2 vUv;
 void main() {
   vWorld = vec3(aPos.x, 0.0, aPos.y);
-  vUv = aPos / uSize;
+  vUv = (aPos - uOrigin) / uSize;
   gl_Position = uVP * vec4(vWorld, 1.0);
 }`;
 const GROUND_FS = `#version 300 es
@@ -475,54 +478,35 @@ const R = {
 };
 
 /* ===================== 6. ТЕКСТУРА ЗЕМЛИ ===================== */
-function buildGroundCanvas() {
-  // рисуем в логическом масштабе 32 пикс/клетку, а сам холст ужимаем под предел видеокарты
-  const TP = 32, N = MAP_SIZE;
+function buildGroundCanvas(gx0, gy0, N) {
+  // карта большая, поэтому земля разбита на участки N×N клеток, у каждого своя текстура.
+  // Рисуем в логическом масштабе 32 пикс/клетку, а холст ужимаем до 18 пикс/клетку
+  const TP = 32;
   const maxTex = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
-  const real = Math.min(TP, Math.floor(maxTex / N));
+  const real = Math.min(18, Math.floor(maxTex / N));
   const cv = document.createElement('canvas');
   cv.width = cv.height = N * real;
   const g = cv.getContext('2d');
   g.scale(real / TP, real / TP);
+  g.translate(-gx0 * TP, -gy0 * TP);
   const hsh = (x, y) => ((x * 73856093) ^ (y * 19349663)) & 255;
-  for (let ty = 0; ty < N; ty++) {
-    for (let tx = 0; tx < N; tx++) {
+  for (let ty = gy0; ty < gy0 + N; ty++) {
+    for (let tx = gx0; tx < gx0 + N; tx++) {
       const t = tileAt(tx, ty), X = tx * TP, Y = ty * TP, h = hsh(tx, ty);
       switch (t) {
         case T_WATER: g.clearRect(X, Y, TP, TP); break;
         case T_PIER: marinaGround(g, TP, tx, ty, X, Y); break;
         case T_ROAD: {
-          g.fillStyle = '#3c3c42'; g.fillRect(X, Y, TP, TP);
+          const rk = roadKindAt(tx, ty);
+          g.fillStyle = ROAD_COLORS[rk] || '#3c3c42'; g.fillRect(X, Y, TP, TP);
           g.fillStyle = 'rgba(255,255,255,0.04)';
           g.fillRect(X + (h % 28), Y + ((h * 7) % 28), 2, 2);
-          const rx = roadIdx[tx], ry = roadIdx[ty];
-          if (rx >= 0 && ry < 0) {
-            g.fillStyle = '#e0b83a';
-            const xx = tx === ROAD_STARTS[rx] ? X + TP - 1 : X;
-            g.fillRect(xx, Y + 3, 1, 11); g.fillRect(xx, Y + 19, 1, 11);
-            g.fillStyle = 'rgba(255,255,255,0.6)';
-            g.fillRect(tx === ROAD_STARTS[rx] ? X + 1 : X + TP - 2, Y, 1, TP);
-            const up = roadIdx[ty - 1] >= 0, down = roadIdx[ty + 1] >= 0;
-            if (up || down) {
-              g.fillStyle = 'rgba(240,240,240,0.85)';
-              const yy = up ? Y + 3 : Y + TP - 13;
-              for (let i = 0; i < 6; i++) g.fillRect(X + 2 + i * 5.2, yy, 3, 10);
-            }
-          } else if (ry >= 0 && rx < 0) {
-            g.fillStyle = '#e0b83a';
-            const yy = ty === ROAD_STARTS[ry] ? Y + TP - 1 : Y;
-            g.fillRect(X + 3, yy, 11, 1); g.fillRect(X + 19, yy, 11, 1);
-            g.fillStyle = 'rgba(255,255,255,0.6)';
-            g.fillRect(X, ty === ROAD_STARTS[ry] ? Y + 1 : Y + TP - 2, TP, 1);
-            const l = roadIdx[tx - 1] >= 0, r = roadIdx[tx + 1] >= 0;
-            if (l || r) {
-              g.fillStyle = 'rgba(240,240,240,0.85)';
-              const xx = l ? X + 3 : X + TP - 13;
-              for (let i = 0; i < 6; i++) g.fillRect(xx, Y + 2 + i * 5.2, 10, 3);
-            }
-          }
+          if (rk === 'old' && h < 90) { g.fillStyle = h < 45 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.05)'; g.fillRect(X + (h % 17), Y + ((h * 3) % 15), 9 + (h % 7), 6 + (h % 9)); }   // заплатки
+          if (rk === 'highway') { g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(X, Y + (h % 3) * 10, TP, 1); }   // швы бетонных плит
+          roadMarks(g, TP, tx, ty, X, Y);
           break;
         }
+        case T_BRIDGE: g.clearRect(X, Y, TP, TP); break;
         case T_WALK: {
           g.fillStyle = h < 128 ? '#c2b9aa' : '#bcb3a3'; g.fillRect(X, Y, TP, TP);
           g.fillStyle = '#a89f90';
@@ -548,7 +532,7 @@ function buildGroundCanvas() {
           g.fillStyle = '#3a3a3e'; g.fillRect(X, Y + 15, TP, 2);
           break;
         case T_LOT:
-          if (ty >= AIR_Y0) {
+          if (inAirport(tx, ty)) {
             // бетон аэродрома: плиты и жёлтая разметка рулёжки
             g.fillStyle = h < 128 ? '#8d8f93' : '#898b8f'; g.fillRect(X, Y, TP, TP);
             g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(X, Y, TP, 1); g.fillRect(X, Y, 1, TP);
@@ -588,10 +572,13 @@ function buildGroundCanvas() {
   sh.width = sh.height = cv.width;
   const sg = sh.getContext('2d');
   sg.scale(real / TP, real / TP);
-  const k = TP / TILE;                 // пикселей текстуры на пиксель симуляции
+  sg.translate(-gx0 * TP, -gy0 * TP);
+  const k = TP / TILE;
+  const near = b => b.x / TILE < gx0 + N + 4 && (b.x + b.w) / TILE > gx0 - 4 && b.y / TILE < gy0 + N + 6 && (b.y + b.h) / TILE > gy0 - 4;                 // пикселей текстуры на пиксель симуляции
   const pm = TP / (TILE * S);          // пикселей текстуры на метр
   sg.fillStyle = '#000';
   for (const b of buildings) {
+    if (!near(b)) continue;
     const x0 = b.x * k, y0 = b.y * k, x1 = (b.x + b.w) * k, y1 = (b.y + b.h) * k;
     const L = b.h3d * 0.45 * pm, ox = -0.5 * L, oy = -0.85 * L;
     sg.beginPath();
@@ -604,13 +591,13 @@ function buildGroundCanvas() {
   g.globalCompositeOperation = 'source-atop';   // только на суше, вода остаётся прозрачной
   g.globalAlpha = 0.38;
   g.filter = 'blur(4px)';
-  g.drawImage(sh, 0, 0, N * TP, N * TP);
+  g.drawImage(sh, gx0 * TP, gy0 * TP, N * TP, N * TP);
   // затемнение у основания стен
   g.globalAlpha = 0.45;
   g.filter = 'blur(3px)';
   g.strokeStyle = '#000';
   g.lineWidth = 5;
-  for (const b of buildings) g.strokeRect(b.x * k, b.y * k, b.w * k, b.h * k);
+  for (const b of buildings) if (near(b)) g.strokeRect(b.x * k, b.y * k, b.w * k, b.h * k);
   g.restore();
   return cv;
 }
@@ -638,6 +625,8 @@ function buildStatic() {
   B.n = 0;
   // здания: у каждого свой стиль — стеклянный небоскрёб, офис, жилой дом с балконами, ар-деко, магазин
   for (const b of buildings) {
+    if (b.style === 'house' || b.style === 'warehouse') { drawSmallBuilding(B, b); continue; }
+    if (b.shape && b.shape !== 'box') { drawShapedBuilding(B, b); continue; }   // world.js: башни разной формы
     const cx = (b.x + b.w / 2) * S, cz = (b.y + b.h / 2) * S, w = b.w * S, d = b.h * S, h = b.h3d;
     const c = col(b.roof);
     const rim = col(b.edge);
@@ -680,6 +669,18 @@ function buildStatic() {
             B.push(cx + s * (off + 0.56), yy + 0.5, cz, 0.08, 0.9, len, 0, C.glass, 0, 4);
           }
         }
+      } else if (st === 'brick') {
+        // кирпичный дом: ряды окон с белыми рамами, пилястры, пожарная лестница
+        const nf = Math.max(2, Math.round(w / 3.2)), nd = Math.max(2, Math.round(d / 3.2));
+        for (let yy = 4.4; yy < h - 1.2; yy += FL) {
+          B.push(cx, yy, cz, w + 0.06, 1.5, d + 0.06, 0, col('#2b3340'), 0, 4);
+          B.push(cx, yy - 0.82, cz, w + 0.16, 0.14, d + 0.16, 0, col('#e8e2d6'));
+        }
+        for (let i = 0; i <= nf; i++) for (const s of [-1, 1]) B.push(cx - w / 2 + w * i / nf, h / 2 + 1.5, cz + s * (d / 2 + 0.05), 0.5, h - 3, 0.14, 0, c);
+        for (let i = 0; i <= nd; i++) for (const s of [-1, 1]) B.push(cx + s * (w / 2 + 0.05), h / 2 + 1.5, cz - d / 2 + d * i / nd, 0.14, h - 3, 0.5, 0, c);
+        const fe = col('#1d1d20');
+        for (let yy = 4; yy < h - 2; yy += FL) { B.push(cx + w * 0.25, yy, cz + d / 2 + 0.75, 2.6, 0.08, 1.4, 0, fe); B.push(cx + w * 0.25, yy + 0.55, cz + d / 2 + 1.42, 2.6, 1.1, 0.05, 0, fe); }
+        if (h > 7) B.push(cx + w * 0.25, h / 2 + 1, cz + d / 2 + 1.0, 0.6, h - 4, 0.06, 0, fe, 0, 0, 0, 0);
       } else if (st === 'deco') {
         // ар-деко: вертикальные рёбра на фасаде и ступенчатая верхушка
         const nf = Math.max(2, Math.round(w / 4));
@@ -776,6 +777,12 @@ function buildStatic() {
   const RW = AIRPORT.runway;
   for (const ty of [AIRPORT.taxi.y, AIRPORT.taxi2.y]) for (let tx = RW.x; tx < RW.x + RW.w; tx += 3) B.push((tx + 0.5) * TILE * S, 0.1, (ty + 0.5) * TILE * S, 0.2, 0.2, 0.2, 0, col('#3a8cff'), 2);
   marinaStatic(B);
+  bridgeStatic(B);     // world.js: мосты с пилонами и арками
+  fountainStatic(B);   // фонтаны на площадях
+  trafficLightStatic(B);  // светофоры
+  medianStatic(B);        // разделительные полосы и отбойники
+  tunnelStatic(B);        // холм и тоннель
+  overpassStatic(B);      // эстакада
   {
     const x = (RW.x + 6) * TILE * S, z = (RW.y - 2) * TILE * S;
     B.push(x, 3, z, 0.12, 6, 0.12, 0, C.grey);
@@ -784,7 +791,7 @@ function buildStatic() {
   // бетонная стена вокруг аэропорта с колючей проволокой и прожекторами
   {
     const T = TILE * S, concrete = col('#b9b4aa'), cap = col('#8e8a82'), wire = col('#55585c');
-    for (let ty = AIR_Y0; ty <= AIR_Y1; ty++) for (let tx = 3; tx <= CITY_END; tx++) {
+    for (let ty = AIR_Y0; ty <= AIR_Y1; ty++) for (let tx = AIR_X0; tx <= CITY_END; tx++) {
       if (!isAirWall(tx, ty)) continue;
       const x = (tx + 0.5) * T, z = (ty + 0.5) * T;
       const hz = ty === AIR_Y0 || ty === AIR_Y1;           // вдоль оси x
@@ -823,8 +830,8 @@ function buildStatic() {
   for (let ty = 0; ty < MAP_SIZE; ty++) for (let tx = 0; tx < MAP_SIZE; tx++) {
     const t = tileAt(tx, ty);
     if (t === T_WALK) {
-      const lx = (tx - 5) % 12, ly = (ty - 5) % 12;
-      const corner = (lx === 0 || lx === 9) && (ly === 0 || ly === 9);
+      const rd = (a, b) => { const t2 = tileAt(a, b); return t2 === T_ROAD || t2 === T_BRIDGE; };
+      const corner = (rd(tx - 1, ty) || rd(tx + 1, ty)) && (rd(tx, ty - 1) || rd(tx, ty + 1));
       if (corner || (tx + ty) % 3 !== 0) continue;
       let ox = 0, oz = 0;
       if (tileAt(tx, ty - 1) === T_ROAD) oz = -0.28; else if (tileAt(tx, ty + 1) === T_ROAD) oz = 0.28;
@@ -875,7 +882,7 @@ function splitStatic() {
     R.chunks.push({ b, x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 });
   }
   // временный сборщик больше не нужен
-  gl.deleteBuffer(B.buf);
+  if (B.buf) gl.deleteBuffer(B.buf);
   R.staticCount = B.n;
   R.staticBoxes = null;
 }
@@ -914,7 +921,8 @@ function renderInit() {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, R.cubeIdx);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cube.i, gl.STATIC_DRAW);
 
-  R.staticBoxes = new BoxBatch(170000, false);
+  // сборщик статичных коробок — только массив в памяти (на видеокарту идут готовые участки)
+  R.staticBoxes = Object.assign(Object.create(BoxBatch.prototype), { max: 900000, n: 0, data: new Float32Array(900000 * BOX_FLOATS) });
   R.dynBoxes = new BoxBatch(14000, true);
   R.sprites = new SpriteBatch(4000);
   initMeshes();
@@ -922,23 +930,30 @@ function renderInit() {
   // земля
   const size = MAP_SIZE * TILE * S;
   R.groundSize = size;
-  R.groundVao = gl.createVertexArray();
-  gl.bindVertexArray(R.groundVao);
-  const gb = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, gb);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, size, size, 0, size, size]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  gl.bindVertexArray(null);
-  R.groundTex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, R.groundTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, buildGroundCanvas());
-  gl.generateMipmap(gl.TEXTURE_2D);
+  // земля — участками 2×2, у каждого своя текстура
+  R.groundChunks = [];
+  const GN = Math.ceil(MAP_SIZE / 2), cs = GN * TILE * S;
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  for (let cy = 0; cy < 2; cy++) for (let cx = 0; cx < 2; cx++) {
+    const ox = cx * cs, oz = cy * cs;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const gb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, gb);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([ox, oz, ox, oz + cs, ox + cs, oz, ox + cs, oz + cs]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, buildGroundCanvas(cx * GN, cy * GN, GN));
+    gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
   if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    R.groundChunks.push({ vao, tex, ox, oz, size: cs });
+  }
 
   // океан — сетка с волнами
   const N = 220, from = -1400, to = size + 1400, step = (to - from) / N;
@@ -1147,6 +1162,7 @@ function buildDynamic(env) {
 
   // машины
   for (const c of cars) if (near(c.x, c.y, c.T.fly ? 7000 : c.T.boat ? (c.T.small ? 3000 : 9000) : 2600)) drawCar3D(c, env);
+  if (typeof netDraw3D === 'function') netDraw3D(env);
 
   // ворота аэропорта: две огромные створки разъезжаются в стороны
   if (near((GATE.x0 + GATE.x1 + 1) / 2 * TILE, AIR_Y0 * TILE, 3000)) {
@@ -1170,11 +1186,26 @@ function buildDynamic(env) {
     }
   }
 
+  trafficLightDynamic(D, SP, near);
+
   // люди
   for (const p of peds) {
     if (!near(p.x, p.y, 1900)) continue;
     const pants = PANTS[p.id % PANTS.length];
     if (p.dead) { drawDeadHuman(p.x, p.y, p.angle, col(p.color), col(p.skin), pants); continue; }
+    if (p.state === 'dragged') {
+      // водителя тащат из машины за ворот: сидит → выпрямляется, ноги волочатся
+      drawHuman3D({ x: p.x, y: p.y, y3: p.dY3 || 0, lvl: p.lvl, angle: p.angle, anim: time * 9, moving: !!p.dMove, idle: time, lean: p.dLean || 0, sit: p.dSit || 0, guard: true,
+        body: col(p.color), skin: col(p.skin), hair: col(p.hair), pants, kind: p.kind, scale: p.scale, fat: p.fat, female: p.female, look: Math.sin(time * 11) * 0.3 });
+      continue;
+    }
+    if (p.state === 'knocked' && p.throwT > 0) {
+      // толчок: водитель падает навзничь на асфальт
+      const tm = p.throwMax || 0.6, k = 1 - p.throwT / tm, e = k * k * (3 - 2 * k);
+      drawHuman3D({ x: lerp(p.tfx, p.x, e), y: lerp(p.tfy, p.y, e), y3: Math.sin(k * Math.PI) * 0.15 - e * 0.55, angle: p.angle, anim: time * 14, moving: true, idle: time, lean: -e * 1.35, guard: true,
+        body: col(p.color), skin: col(p.skin), hair: col(p.hair), pants, kind: p.kind, scale: p.scale, fat: p.fat, female: p.female });
+      continue;
+    }
     if (p.state === 'knocked') { drawDeadHuman(p.x, p.y, p.angle + Math.PI, col(p.color), col(p.skin), pants, true); continue; }
     const armed = p.kind !== 'civ' && p.state === 'chase' && !(p.kind === 'cop' && stars() < 2);
     const sp = p.speedNow || 0;
@@ -1202,7 +1233,9 @@ function buildDynamic(env) {
       drawHuman3D({
         x: pl.x, y: pl.y, y3: R.playerAlt, angle: pl.angle, anim: pl.anim, idle: time, moving: pl.moving && !pl.jetpack, run: pl.moving && pl.running, kind: 'player',
         body: col(HERO.shirt), sleeve: col(HERO.jacket), jacket: col(HERO.jacket), skin: col(HERO.skin), hair: col(HERO.hair), pants: col(HERO.pants), shoes: col(HERO.shoes), fat: 1.1, scale: 1.04, beard: true,
-        weapon: pl.jack ? 'fists' : pl.weapon, aim: pl.aiming && !pl.jack, punch: pl.punchT > 0 || (w.melee && pl.attackCd > w.rate - 0.15), jetpack: pl.jetpack
+        weapon: pl.jack ? 'fists' : pl.weapon, aim: pl.aiming && !pl.jack, punch: pl.punchT > 0 || (w.melee && pl.attackCd > w.rate - 0.15), jetpack: pl.jetpack,
+        lvl: pl.lvl,
+        lean: pl.jack ? pl.jack.lean || 0 : 0, grab: !!(pl.jack && pl.jack.grab && !(pl.punchT > 0))
       });
       if (pl.jetpack) {
         for (const s of [-0.14, 0.14]) {
@@ -1260,7 +1293,7 @@ function buildDynamic(env) {
 
 /* ===================== 12. КАДР ===================== */
 function renderFrame() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const dpr = Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1 : 1.5);   // на телефоне — меньше пикселей, игра быстрее
   const w = Math.floor(window.innerWidth * dpr), h = Math.floor(window.innerHeight * dpr);
   if (glCanvas.width !== w || glCanvas.height !== h) { glCanvas.width = w; glCanvas.height = h; }
   R.w = window.innerWidth; R.h = window.innerHeight;
@@ -1313,12 +1346,15 @@ function renderFrame() {
   pr = R.progs.ground;
   gl.useProgram(pr.p);
   setCommon(pr, env);
-  gl.uniform1f(pr.u.uSize, R.groundSize);
   gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, R.groundTex);
   gl.uniform1i(pr.u.uTex, 0);
-  gl.bindVertexArray(R.groundVao);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  for (const gc of R.groundChunks) {
+    gl.uniform1f(pr.u.uSize, gc.size);
+    gl.uniform2f(pr.u.uOrigin, gc.ox, gc.oz);
+    gl.bindTexture(gl.TEXTURE_2D, gc.tex);
+    gl.bindVertexArray(gc.vao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
   gl.enable(gl.CULL_FACE);
   // коробки
   pr = R.progs.box;
@@ -1606,7 +1642,7 @@ function carProfile(sp, u) {
   return { yb, yt: curve(sp.top, u), w: curve(sp.wid, u) * sp.W / 2 };
 }
 // Сечение кузова — суперэллипс. cut>0 — в салоне сверху «вырез» (видно, если смотреть изнутри)
-function bodyRing(sp, u, M, cut) {
+function bodyRing(sp, u, M, cut, door = 0) {
   const { yb, yt, w } = carProfile(sp, u);
   const x = u * sp.L / 2, cy = (yb + yt) / 2, ry = (yt - yb) / 2, e = 2 / sp.n;
   const floor = sp.clear + 0.18, ring = [];
@@ -1619,17 +1655,26 @@ function bodyRing(sp, u, M, cut) {
       y = y - (y - floor) * k;
       if (k > 0.02) z *= 1 - 0.04 * k;
     }
+    // проём открытой двери водителя (левый борт): боковина опускается до порога
+    if (door > 0 && c < 0) {
+      const sill = yb + 0.16, kd = door * smooth01((-c - 0.08) / 0.3);
+      if (y > sill) y = y - (y - sill) * kd;
+      if (kd > 0.02 && s > -0.3) z *= 1 - 0.05 * kd;
+    }
     ring.push([x, y, z]);
   }
   return ring;
 }
-function carBodyGeo(sp, withCut) {
+function carBodyGeo(sp, withCut, withDoor) {
+  const G = sp.glass, uh = G.g1 - 0.1 / sp.L;
+  const dlen = sp.seats >= 2 && !sp.panelVan ? (G.g1 - (G.r0 + G.r1) / 2) * sp.L / 2 : sp.L * 0.28, du = 2 * dlen / sp.L;
   const rings = [], N = 64, M = 44;
   for (let j = 0; j <= N; j++) {
     const u = -1 + 2 * j / N;
     let cut = 0;
     if (withCut) cut = smooth01((u - sp.cut[0]) / 0.06) * smooth01((sp.cut[1] - u) / 0.06);
-    rings.push(bodyRing(sp, u, M, cut));
+    const door = withDoor ? smooth01((u - (uh - du)) / 0.03) * smooth01((uh - u) / 0.03) : 0;
+    rings.push(bodyRing(sp, u, M, cut, door));
   }
   return gridGeo(rings, true, true, true);
 }
@@ -1757,6 +1802,7 @@ function initMeshes() {
     if (type === "police" || type === "taxi") continue;
     defs['body_' + type] = [carBodyGeo(sp, false)];
     defs['bodyCut_' + type] = [carBodyGeo(sp, true)];
+    defs['bodyDoor_' + type] = [carBodyGeo(sp, true, true)];
     defs['glass_' + type] = [carGlassGeo(sp)];
     defs['roof_' + type] = [carRoofGeo(sp)];
   }
@@ -1819,7 +1865,8 @@ function vehicleFrame(c) {
   const X = c.x * S, Z = c.y * S, sink = c.sinking ? c.sinking * 0.8 : 0;
   if (c.T.fly) return makeFrame(X, c.alt + c.T.gear - sink, Z, c.angle, c.dead ? 0 : c.pitchA, c.dead ? 0 : c.bank);
   const idle = c.driver && !c.dead && Math.abs(c.speed) < 8 ? Math.sin(time * 47 + c.id) * 0.006 : 0;
-  return makeFrame(X, -sink + idle, Z, c.angle, c.dead ? 0 : c.pitchVis, c.dead ? 0 : c.rollVis);
+  const gh = groundH(c.x, c.y, c.lvl), gp = gh ? groundPitch(c.x, c.y, c.angle, c.lvl) : 0;   // на мосту — выше и с наклоном
+  return makeFrame(X, gh - sink + idle, Z, c.angle, (c.dead ? 0 : c.pitchVis) + gp, c.dead ? 0 : c.rollVis);
 }
 // Где сидит водитель, руль, приборная панель (локальные метры)
 function cabinOf(c) {
@@ -1869,8 +1916,9 @@ function drawCar3D(c, env) {
   const sp = specOf(c), mt = meshType(c), G = sp.glass;
   const SP = R.sprites, L = sp.L, W = sp.W, X = c.x * S, Z = c.y * S;
   const sink = c.sinking ? c.sinking * 0.8 : 0, dead = c.dead, inside = insideView(c);
-  if (!sink) SP.push(X, 0.04, Z, L * 0.62, 0, 0, 0, 0.62, 1, 0);
-  const f = vehicleFrame(c), wf = makeFrame(X, -sink, Z, c.angle, 0, 0);
+  const GH = groundH(c.x, c.y, c.lvl);
+  if (!sink) SP.push(X, 0.04 + GH, Z, L * 0.62, 0, 0, 0, 0.62, 1, 0);
+  const f = vehicleFrame(c), wf = makeFrame(X, GH - sink, Z, c.angle, GH ? groundPitch(c.x, c.y, c.angle, c.lvl) : 0, 0);
   const K = cl => (dead ? C.dead : cl);
   let paint = K(col(c.type === 'ambulance' ? '#f4f4f4' : c.color));
   const near = Math.abs(X - cam.eye[0]) + Math.abs(Z - cam.eye[2]) < 55;
@@ -1878,7 +1926,7 @@ function drawCar3D(c, env) {
     fmesh(name, f, lx, ly, lz, sx, sy, sz, K(cl), dead ? 0 : emis, dead ? 0 : mode, dp, dr, dy);
 
   // кузов (вблизи — с вырезом салона, чтобы сквозь стёкла был виден интерьер), стёкла и крыша
-  fmesh((near ? 'bodyCut_' : 'body_') + mt, f, 0, 0, 0, 1, 1, 1, paint, 0, dead ? 0 : 3);
+  fmesh((near ? (c.doorOpen > 0.02 && !dead ? 'bodyDoor_' : 'bodyCut_') : 'body_') + mt, f, 0, 0, 0, 1, 1, 1, paint, 0, dead ? 0 : 3);
   if (!inside) fmesh('glass_' + mt, f, 0, 0, 0, 1, 1, 1, K(C.glass), 0, 5);
   const roofCol = c.type === 'police' ? K(C.white) : paint;
   fmesh('roof_' + mt, f, 0, 0, 0, 1, 1, 1, roofCol, 0, dead ? 0 : 3);
@@ -2018,7 +2066,8 @@ function drawCar3D(c, env) {
   }
   // салон и водитель (вблизи)
   if (near && !sink) drawInterior(f, c, sp);
-  if (c.driver && !dead && !sink) drawSeated(f, c, c.jacked ? -1.1 : Math.sin(time * 0.4 + c.id) * 0.25 * (playerCar ? 0 : 1));
+  const jackSeat = player.jack && player.jack.car === c && player.sitIn > 0.45;
+  if ((c.driver || jackSeat) && !dead && !sink) drawSeated(f, c, c.jacked && !jackSeat ? -1.1 : Math.sin(time * 0.4 + c.id) * 0.25 * (playerCar ? 0 : 1));
 
   // свет фар на асфальте
   if (lit && !sink) {
@@ -2120,7 +2169,7 @@ function drawInterior(f, c, sp) {
 // Водитель: торс, голова (поворачивается), руки на руле, ноги на педалях
 function drawSeated(f, c, look) {
   const cb = cabinOf(c);
-  const isPlayer = c.driver === 'player';
+  const isPlayer = c.driver === 'player' || (player.jack && player.jack.car === c && player.sitIn > 0.45);
   const body = isPlayer ? col(HERO.jacket) : col(c.driverLook ? c.driverLook.body : '#777');
   const skin = isPlayer ? col(HERO.skin) : col(c.driverLook ? c.driverLook.skin : '#e0ac69');
   const hair = isPlayer ? col(HERO.hair) : col(c.driverLook ? c.driverLook.hair : '#222');
@@ -2306,7 +2355,7 @@ function drawPlane3D(c, env) {
 // Части тела — гладкие цилиндры со сферическими суставами, торс — анатомичный меш.
 function drawHuman3D(o) {
   const SP = R.sprites;
-  const sc = o.scale || 1, fw = o.fat || 1, by = o.y3 || 0;
+  const sc = o.scale || 1, fw = o.fat || 1, gH0 = o.noGround ? 0 : groundH(o.x, o.y, o.lvl), oy3 = o.y3 || 0, by = oy3 + gH0;
   const mv = !!o.moving, run = mv && !!o.run;
   const ph = o.anim || 0, idle = o.idle || 0;
   const amp = mv ? (run ? 0.8 : 0.42) : 0;
@@ -2314,14 +2363,15 @@ function drawHuman3D(o) {
   const lean = run ? 0.2 : mv ? 0.05 : 0;
   const sway = mv ? Math.sin(ph) * 0.035 : Math.sin(idle * 0.6) * 0.012;
   const X = o.x * S, Z = o.y * S;
-  if (by > -0.5) SP.push(X + (by > 1 ? 1.5 : 0), 0.05, Z + (by > 1 ? 1.5 : 0), by > 1 ? 0.9 : 0.5 * fw, 0, 0, 0, 0.45, 1, 0);
-  const f = makeFrame(X, by + bob, Z, o.angle, -lean, sway);
+  if (oy3 > -0.5) SP.push(X + (oy3 > 1 ? 1.5 : 0), 0.05 + gH0, Z + (oy3 > 1 ? 1.5 : 0), oy3 > 1 ? 0.9 : 0.5 * fw, 0, 0, 0, 0.45, 1, 0);
+  const sit = o.sit || 0;
+  const f = makeFrame(X, by + bob - sit * 0.42 * sc, Z, o.angle, -lean - (o.lean || 0), sway);
   const J = (x, y, z, r, cl) => fmesh('sphereLo', f, x, y, z, r, r, r, cl);
   const hipY = 0.95 * sc, thigh = 0.46 * sc, shin = 0.44 * sc;
   // ноги
   for (const [s, side] of [[0, -1], [Math.PI, 1]]) {
-    const p = ph + s, th = Math.sin(p) * amp;
-    const bend = mv ? Math.max(0, Math.cos(p)) * (run ? 1.4 : 0.75) + 0.08 : 0.04;
+    const p = ph + s, th = Math.sin(p) * amp * (1 - sit) + sit * 1.45;
+    const bend = (mv ? Math.max(0, Math.cos(p)) * (run ? 1.4 : 0.75) + 0.08 : 0.04) * (1 - sit) + sit * 1.5;
     const z = side * 0.105 * fw;
     const kx = Math.sin(th) * thigh, ky = hipY - Math.cos(th) * thigh;
     const t2 = th - bend, ax = kx + Math.sin(t2) * shin, ay = ky - Math.cos(t2) * shin;
@@ -2364,13 +2414,17 @@ function drawHuman3D(o) {
   const swing = mv ? Math.sin(ph) * amp * 0.9 : Math.sin(idle * 1.3) * 0.04;
   const elbow = run ? 1.3 : mv ? 0.35 : 0.12;
   let rHand;
-  if (o.punch) rHand = arm(1, 1.55, 1.55, 0);
+  if (o.grab) rHand = arm(1, 1.3, 1.45, -0.35);
+  else if (o.guard) rHand = arm(1, 0.9 + Math.sin(idle * 13) * 0.15, 2.8, 0.1);
+  else if (o.punch) rHand = arm(1, 1.55, 1.55, 0);
   else if (aimArm) rHand = arm(1, 1.5, 1.55, 0);
   else if (w === 'bat') rHand = arm(1, 2.3, 2.9, 0.1);
   else if (o.phone && !armed) rHand = arm(1, 0.38, 2.72, 0.25);
   else rHand = arm(1, swing, swing + elbow);
   let lHand;
   if (aimArm && twoHand) lHand = arm(-1, 1.25, 1.45, -0.25);
+  else if (o.grab) lHand = arm(-1, 1.3, 1.45, -0.35);
+  else if (o.guard) lHand = arm(-1, 0.9 + Math.cos(idle * 11) * 0.15, 2.8, 0.1);
   else if (o.punch) lHand = arm(-1, 0.6, 2.0, 0);
   else lHand = arm(-1, -swing, -swing + elbow);
   if (o.phone && !armed) fmesh('rbox', f, rHand[0], rHand[1] + 0.02, rHand[2], 0.05, 0.14, 0.075, MC.black);
@@ -2433,7 +2487,7 @@ function drawHuman3D(o) {
 
 // Лежащий человек
 function drawDeadHuman(x, y, angle, bodyC, skinC, pantsC, alive) {
-  const f = makeFrame(x * S, 0, y * S, angle, 0, 0);
+  const f = makeFrame(x * S, groundH(x, y), y * S, angle, 0, 0);
   const wob = alive ? Math.sin(time * 6) * 0.05 : 0;
   fmesh('torso', f, 0, 0.15, 0, 0.3, 0.62, 0.48, bodyC, 0, 0, -Math.PI / 2);
   fmesh('sphere', f, 0.5, 0.14 + wob, 0.03, 0.27, 0.23, 0.22, skinC);
@@ -2561,7 +2615,9 @@ function boatBlocked(c, x, y, a) {
   for (const [lx, ly] of pts) {
     const wx = x + lx * cs - ly * sn, wy = y + lx * sn + ly * cs;
     if (wx < -FLY_MARGIN || wy < -FLY_MARGIN || wx > WORLD + FLY_MARGIN || wy > WORLD + FLY_MARGIN) return true;
-    if (tileAtPx(wx, wy) !== T_WATER) return true;
+    const tt = tileAtPx(wx, wy);
+    // под высоким мостом маленькие лодки проходят
+    if (tt !== T_WATER && !(tt === T_BRIDGE && c.T.small && groundH(wx, wy) > 3.5)) return true;
   }
   return false;
 }
@@ -2878,7 +2934,7 @@ function drawBoat3D(c, env) {
   const helm = (x, z, y) => {
     if (c.driver === 'player' && !inside) {
       const p = fpos(f, x, y, z);
-      drawHuman3D({ x: p[0] / S, y: p[2] / S, y3: p[1], angle: c.angle, anim: 0, idle: time, moving: false, kind: 'player',
+      drawHuman3D({ x: p[0] / S, y: p[2] / S, y3: p[1], noGround: true, angle: c.angle, anim: 0, idle: time, moving: false, kind: 'player',
         body: col(HERO.shirt), sleeve: col(HERO.jacket), jacket: col(HERO.jacket), skin: col(HERO.skin), hair: col(HERO.hair), pants: col(HERO.pants), shoes: col(HERO.shoes), fat: 1.1, scale: 1.04, beard: true, weapon: 'fists' });
     }
   };
@@ -3645,7 +3701,7 @@ function estateDraw(env) {
   for (const s of [-1, 1]) D.push(X0 + E.house.x0, 1.5, Z0 + 35 + s * (1 + o), 0.1, 3.0, 2.0, 0, C.glass, 0, 4);
   // огонь в камине и экран телевизора
   for (let i = 0; i < 3; i++) R.sprites.push(X0 + 54 + rand(-0.5, 0.5), 0.5 + Math.random() * 0.4, Z0 + 10.95, 0.5 + Math.random() * 0.3, 1, 0.5 + Math.random() * 0.3, 0.1, 0.8, 0, 3);
-  const tvc = [[0.2, 0.5, 1], [1, 0.3, 0.6], [0.3, 0.9, 0.5], [1, 0.8, 0.2]][Math.floor(time / 3) % 4];
+  const tvc = [[0.2, 0.5, 1], [1, 0.3, 0.6], [0.3, 0.9, 0.5], [1, 0.8, 0.2]][((Math.floor(time / 3) % 4) + 4) % 4] || [0.2, 0.5, 1];
   D.push(X0 + 54, 3.2, Z0 + 10.35, 3.4, 1.45, 0.02, 0, tvc, 1.4);
   D.push(X0 + 43.71, 1.9, Z0 + 54, 0.02, 1.0, 1.8, 0, tvc, 1.2);
   // блики на воде бассейна
@@ -4033,6 +4089,1083 @@ function estateHUD() {
   if (hint) hudText(hint, W / 2, H - 120, 20, '#ffe680', 'center');
 }
 
+/* ======================== world.js ======================== */
+/* =====================================================================
+   БОЛЬШОЙ МИР: четыре города, кольцевая дорога и мосты через реку.
+   Все дороги — по 4 клетки (по две полосы в каждую сторону).
+   Карта:  северо-запад — Порт-Аврора (старый город, аэропорт, пляж, особняк, пристань)
+           северо-восток — Нью-Аврора (деловой центр, небоскрёбы)
+           юго-восток   — Сан-Ривьера (курорт) внутри кольцевой дороги
+           юго-запад    — Южные Холмы (частные дома и склады)
+   Между ними — река Аврора, через неё четыре моста.
+   ===================================================================== */
+const ROAD_W = 4;
+const CITY_P = 12;                       // шаг сетки: дорога 4 + квартал 8
+let vroad = null, hroad = null;          // начало вертикальной / горизонтальной дороги под клеткой или -1
+let railMask = null;                     // вода у края моста — там перила (не проехать)
+let CUR_CITY = null;                     // город, который сейчас строится
+
+const CITIES = [
+  { name: 'Порт-Аврора', x0: 1, y0: 1, nbx: 13, nby: 13, kind: 'old' },
+  { name: 'Нью-Аврора', x0: 220, y0: 13, nbx: 10, nby: 14, kind: 'business', land: [216, 9, 347, 188] },
+  { name: 'Сан-Ривьера', x0: 232, y0: 232, nbx: 9, nby: 9, kind: 'resort', land: [214, 214, 357, 357] },
+  { name: 'Южные Холмы', x0: 1, y0: 220, nbx: 14, nby: 10, kind: 'suburb', land: [1, 216, 176, 347] }
+];
+CITIES.forEach(C => { C.x1 = C.x0 + C.nbx * CITY_P + ROAD_W - 1; C.y1 = C.y0 + C.nby * CITY_P + ROAD_W - 1; });
+// кольцевая дорога вокруг Сан-Ривьеры: начала четырёх сторон (каждая шириной 4 клетки)
+const RING = { a: 216, b: 352 };
+// трассы и мосты: ax — вдоль какой оси идёт дорога, b — первая клетка поперёк, from..to — клетки вдоль
+const HIGHWAYS = [
+  { ax: 'x', b: 61, from: 161, to: 219, name: 'Мост Восхода', style: 'suspension' },
+  { ax: 'y', b: 280, from: 185, to: 231, name: 'Арочный мост', style: 'arch' },
+  { ax: 'x', b: 280, from: 173, to: 231, name: 'Большой Речной мост', style: 'suspension' },
+  { ax: 'y', b: 1, from: 161, to: 219, name: 'Западный мост', style: 'beam' },
+  { ax: 'x', b: 280, from: 344, to: 351 },
+  { ax: 'y', b: 280, from: 344, to: 351 }
+];
+const BRIDGES = [];
+
+/* ---------- клетки дорог ---------- */
+const tIdx = (tx, ty) => ty * MAP_SIZE + tx;
+function inMap(tx, ty) { return tx >= 0 && ty >= 0 && tx < MAP_SIZE && ty < MAP_SIZE; }
+function vRoadAt(tx, ty) { return inMap(tx, ty) ? vroad[tIdx(tx, ty)] : -1; }
+function hRoadAt(tx, ty) { return inMap(tx, ty) ? hroad[tIdx(tx, ty)] : -1; }
+
+// Положить отрезок дороги (по воде — мост)
+function paintRoad(ax, b, from, to) {
+  for (let t = from; t <= to; t++) for (let l = 0; l < ROAD_W; l++) {
+    const tx = ax === 'x' ? t : b + l, ty = ax === 'x' ? b + l : t;
+    if (!inMap(tx, ty)) continue;
+    const i = tIdx(tx, ty);
+    map[i] = (map[i] === T_WATER || map[i] === T_BRIDGE) ? T_BRIDGE : T_ROAD;
+    if (ax === 'x') hroad[i] = b; else vroad[i] = b;
+  }
+}
+
+/* ---------- полоса движения ----------
+   lane 0 — правая (крайняя) полоса, lane 1 — левая (ближе к центру).
+   Движение правостороннее: на юг и на запад — первые две клетки дороги. */
+function laneCoord(dir, start, lane) {
+  if (dir === 1 || dir === 2) return (start + (lane === 0 ? 0.5 : 1.5)) * TILE;
+  return (start + (lane === 0 ? 3.5 : 2.5)) * TILE;
+}
+
+/* ---------- высота земли (мосты горбатые) ---------- */
+const BRIDGE_RAMP = 11;
+function groundH(px, py, lvl) {
+  // lvl === 1 — объект наверху эстакады
+  const up = lvl === 1 && OVERPASSES.length ? overpassH(px, py) : 0;
+  if (!BRIDGES.length) return up;
+  const tx = px / TILE, ty = py / TILE;
+  for (const br of BRIDGES) {
+    const along = br.ax === 'x' ? tx : ty, across = br.ax === 'x' ? ty : tx;
+    if (across < br.b - 0.6 || across > br.b + ROAD_W + 0.6 || along < br.a0 || along > br.a1 + 1) continue;
+    const d = Math.min(along - br.a0, br.a1 + 1 - along);
+    const k = clamp(d / br.ramp, 0, 1);
+    return br.H * k * k * (3 - 2 * k) + up;
+  }
+  return up;
+}
+// наклон дороги вдоль направления angle (для машин на въезде на мост)
+function groundPitch(px, py, angle, lvl) {
+  const d = 24, c = Math.cos(angle), s = Math.sin(angle);
+  const a = groundH(px + c * d, py + s * d, lvl), b = groundH(px - c * d, py - s * d, lvl);
+  if (a === 0 && b === 0) return 0;
+  return Math.atan2(a - b, 2 * d * S);
+}
+function bridgeAt(px, py) {
+  const tx = px / TILE, ty = py / TILE;
+  for (const br of BRIDGES) {
+    const along = br.ax === 'x' ? tx : ty, across = br.ax === 'x' ? ty : tx;
+    if (across >= br.b - 1 && across <= br.b + ROAD_W + 1 && along >= br.a0 - 1 && along <= br.a1 + 2) return br;
+  }
+  return null;
+}
+
+/* ---------- город на сетке ---------- */
+function cityAt(tx, ty) {
+  for (const C of CITIES) if (tx >= C.x0 && tx <= C.x1 && ty >= C.y0 && ty <= C.y1) return C;
+  return null;
+}
+function landOf(tx, ty) {
+  for (const C of CITIES) if (C.land && tx >= C.land[0] && tx <= C.land[2] && ty >= C.land[1] && ty <= C.land[3]) return C;
+  return null;
+}
+// тип квартала: в старом городе — особые кварталы, в новых — по характеру города
+function assignBlockTypes(C) {
+  C.types = [];
+  for (let by = 0; by < C.nby; by++) for (let bx = 0; bx < C.nbx; bx++) {
+    let t = 'city';
+    const r = Math.random();
+    if (C.kind === 'old') t = blockType(bx, by);
+    else if (C.kind === 'business') t = r < 0.1 ? 'park' : r < 0.13 ? 'lake' : r < 0.25 ? 'brick' : 'city';
+    else if (C.kind === 'resort') t = r < 0.16 ? 'park' : r < 0.2 ? 'lake' : r < 0.28 ? 'plaza' : 'city';
+    else if (C.kind === 'suburb') t = r < 0.52 ? 'houses' : r < 0.7 ? 'industrial' : r < 0.82 ? 'park' : r < 0.86 ? 'lake' : 'brick';
+    C.types.push(t);
+  }
+  // в каждом новом городе — центральная площадь с фонтаном
+  if (C.kind !== 'old') C.types[Math.floor(C.nby / 2) * C.nbx + Math.floor(C.nbx / 2)] = 'plaza';
+}
+function cityTile(C, tx, ty) {
+  const lx = (tx - C.x0) % CITY_P, ly = (ty - C.y0) % CITY_P;
+  if (lx < ROAD_W || ly < ROAD_W) return T_ROAD;
+  const bx = Math.floor((tx - C.x0) / CITY_P), by = Math.floor((ty - C.y0) / CITY_P);
+  const bl = lx - ROAD_W, bt = ly - ROAD_W;
+  if (bl === 0 || bt === 0 || bl === 7 || bt === 7) return T_WALK;
+  const type = C.types[by * C.nbx + bx];
+  if (type === 'park') return (bl === 3 || bl === 4 || bt === 3 || bt === 4) ? T_PATH : T_GRASS;
+  if (type === 'plaza') return (bl >= 2 && bl <= 5 && bt >= 2 && bt <= 5) ? T_PATH : T_GRASS;
+  if (type === 'lake') return (bl >= 2 && bl <= 5 && bt >= 2 && bt <= 5) ? T_WATER : T_GRASS;
+  if (type === 'garage') return bt >= 4 ? T_LOT : T_BUILD;
+  if (type === 'industrial') return bt >= 4 ? T_LOT : T_BUILD;
+  if (type === 'houses') return T_GRASS;
+  return T_BUILD;
+}
+function paintCity(C) {
+  for (let ty = C.y0; ty <= C.y1; ty++) for (let tx = C.x0; tx <= C.x1; tx++) {
+    const t = cityTile(C, tx, ty), i = tIdx(tx, ty);
+    map[i] = t;
+    if (t === T_ROAD) {
+      const lx = (tx - C.x0) % CITY_P, ly = (ty - C.y0) % CITY_P;
+      if (lx < ROAD_W) vroad[i] = tx - lx;
+      if (ly < ROAD_W) hroad[i] = ty - ly;
+    }
+  }
+}
+
+// Цвета фасадов по характеру города
+const CITY_PALETTES = {
+  business: ['#9fb4c8', '#c9ced6', '#8aa0b5', '#d8d4cc', '#b7c4cf', '#a7b0bd', '#e6e2da', '#7f93a8'],
+  resort: ['#ffd1dc', '#bdf0e6', '#ffe7a8', '#ffc4a3', '#d9c8ff', '#c8f0c0', '#fff1d6', '#a9e4ff'],
+  suburb: ['#c96f53', '#b55a44', '#d9a066', '#e8d8b8', '#9c6b4e', '#d2b48c', '#c98b6b', '#efe3c8'],
+  brick: ['#a4503a', '#8f4232', '#b5634a', '#9a5a45', '#7e3b2c']
+};
+function cityRoof(kind) { return choice(CITY_PALETTES[kind] || ROOF_COLORS); }
+
+// Здания квартала
+function buildCityBlocks(C) {
+  CUR_CITY = C;
+  for (let by = 0; by < C.nby; by++) for (let bx = 0; bx < C.nbx; bx++) {
+    const type = C.types[by * C.nbx + bx];
+    const ox = C.x0 + bx * CITY_P + ROAD_W, oy = C.y0 + by * CITY_P + ROAD_W;   // угол квартала (тротуар)
+    const ix = ox + 1, iy = oy + 1;                                              // внутренняя часть 6×6
+    if (type === 'city' && C.kind === 'business' && Math.random() < 0.24) {
+      // целый квартал — одна огромная башня
+      const b = makeBuilding(ix, iy, 6, 6, { h3d: rand(75, 160), style: Math.random() < 0.7 ? 'glass' : 'office' });
+      b.shape = choice(['round', 'twin', 'podium', 'stepped']); b.flip = randInt(0, 3);
+    } else if (type === 'city' && C.kind === 'resort' && Math.random() < 0.35) {
+      // курортный отель-уступами и виллы рядом
+      const b = makeBuilding(ix, iy, 6, 3, { h3d: rand(24, 46), style: choice(['deco', 'apart']) });
+      b.shape = choice(['stepped', 'L']); b.flip = randInt(0, 3);
+      splitBlock(ix, iy + 3, 6, 3, 1, false);
+    } else if (type === 'city' && C.kind === 'old' && Math.random() < 0.12) {
+      const b = makeBuilding(ix, iy, 6, 6, { h3d: rand(18, 34), style: choice(['apart', 'brick']) });
+      b.shape = 'court'; b.flip = randInt(0, 3);
+    } else if (type === 'city' || type === 'gang') splitBlock(ix, iy, 6, 6, 0, type === 'gang');
+    else if (type === 'brick') { CUR_CITY = Object.assign({}, C, { kind: 'brickBlock' }); splitBlock(ix, iy, 6, 6, 1, false); CUR_CITY = C; }
+    else if (type === 'hospital') makeBuilding(ix, iy, 6, 6, { roof: '#f0f0f0', h3d: 16, neon: null, label: 'БОЛЬНИЦА', labelColor: '#ff5555', icon: 'cross' });
+    else if (type === 'police') makeBuilding(ix, iy, 6, 6, { roof: '#7d93c4', h3d: 13, neon: null, label: 'ПОЛИЦИЯ', labelColor: '#9cf', icon: 'star' });
+    else if (type === 'shop') makeBuilding(ix, iy, 6, 6, { roof: '#c46a4f', h3d: 8, neon: '#39ff6a', label: 'АРСЕНАЛ', labelColor: '#33dd55', icon: 'gun' });
+    else if (type === 'garage') makeBuilding(ix, iy, 6, 3, { roof: '#9a9a78', h3d: 7, neon: '#ff8a1f', label: 'ГАРАЖ', labelColor: '#ffcc33' });
+    else if (type === 'industrial') {
+      makeBuilding(ix, iy, 6, 3, { roof: choice(['#8c939b', '#a3a8ad', '#7d858c', '#b0a58f']), h3d: rand(7, 11), style: 'warehouse', neon: Math.random() < 0.3 ? '#ff8a1f' : null });
+    } else if (type === 'houses') {
+      // четыре дома с садиками, деревья посередине
+      for (const [dx, dy] of [[0, 0], [4, 0], [0, 4], [4, 4]]) {
+        const hx = ix + dx, hy = iy + dy;
+        for (let y = hy; y < hy + 2; y++) for (let x = hx; x < hx + 2; x++) map[tIdx(x, y)] = T_BUILD;
+        const b = makeBuilding(hx, hy, 2, 2, { roof: cityRoof('suburb'), h3d: rand(4.2, 6.5), style: 'house', neon: null });
+        b.roofTile = choice(['#7a2e22', '#4a4f57', '#8b4a2b', '#3d5a3c', '#5b3a2a']);
+      }
+      for (let k = 0; k < 3; k++) trees.push({ x: (ix + 2 + rand(0.2, 1.8)) * TILE, y: (iy + 2 + rand(0.2, 1.8)) * TILE, r: 18, c: '#3a7a30' });
+    } else if (type === 'park' || type === 'lake' || type === 'plaza') {
+      for (let ly = 1; ly <= 6; ly++) for (let lx = 1; lx <= 6; lx++) {
+        const tx = ox + lx, ty = oy + ly;
+        if (tileAt(tx, ty) === T_GRASS && Math.random() < (type === 'plaza' ? 0.6 : 0.45)) {
+          trees.push({ x: (tx + rand(0.2, 0.8)) * TILE, y: (ty + rand(0.2, 0.8)) * TILE, r: rand(16, 26), c: choice(['#2f6b2a', '#3a7a30', '#2a5e26', '#46873a']) });
+        }
+      }
+      if (type === 'plaza') fountains.push({ x: (ox + 4) * TILE, y: (oy + 4) * TILE });
+    }
+    // фонари на углах квартала
+    for (const [lx, ly] of [[0, 0], [7, 0], [0, 7], [7, 7]]) lamps.push({ x: (ox + lx + 0.5) * TILE, y: (oy + ly + 0.5) * TILE });
+  }
+  CUR_CITY = null;
+}
+const fountains = [];
+
+/* ---------- весь мир ---------- */
+function generateWorld() {
+  vroad = new Int16Array(MAP_SIZE * MAP_SIZE).fill(-1);
+  hroad = new Int16Array(MAP_SIZE * MAP_SIZE).fill(-1);
+  railMask = new Uint8Array(MAP_SIZE * MAP_SIZE);
+  const OLD = CITIES[0];
+  CITIES.forEach(assignBlockTypes);
+  // 1) старый район (северо-запад) и вода
+  for (let ty = 0; ty < MAP_SIZE; ty++) for (let tx = 0; tx < MAP_SIZE; tx++) {
+    let t = T_WATER;
+    if (tx < 200 && ty < 200) {
+      if (inEstate(tx, ty)) t = T_ESTATE;
+      else if (tx >= BEACH_X0 && tx <= BEACH_X1 && ty >= 1 && ty <= AIR_Y1) t = T_SAND;
+      else if (marinaTile(tx, ty) !== null) t = T_PIER;
+      else if (inAirport(tx, ty)) t = airportTile(tx, ty);
+    }
+    map[tIdx(tx, ty)] = t;
+  }
+  // 2) берега новых городов: трава, по краю — песок
+  for (const C of CITIES) {
+    if (!C.land) continue;
+    const [x0, y0, x1, y1] = C.land;
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const edge = tx === x0 || ty === y0 || tx === x1 || ty === y1;
+      map[tIdx(tx, ty)] = edge ? T_SAND : T_GRASS;
+    }
+  }
+  // 3) сетки улиц
+  for (const C of CITIES) paintCity(C);
+  // 4) кольцевая и трассы с мостами
+  for (const s of [RING.a, RING.b]) { paintRoad('x', s, RING.a, RING.b + ROAD_W - 1); paintRoad('y', s, RING.a, RING.b + ROAD_W - 1); }
+  for (const h of HIGHWAYS) paintRoad(h.ax, h.b, h.from, h.to);
+  // 5) мосты: непрерывные участки над водой
+  for (const h of HIGHWAYS) {
+    let a0 = -1;
+    for (let t = h.from; t <= h.to + 1; t++) {
+      const tx = h.ax === 'x' ? t : h.b, ty = h.ax === 'x' ? h.b : t;
+      const isB = t <= h.to && tileAt(tx, ty) === T_BRIDGE;
+      if (isB && a0 < 0) a0 = t;
+      if (!isB && a0 >= 0) {
+        const len = t - a0;
+        if (len >= 6) BRIDGES.push({ ax: h.ax, b: h.b, a0, a1: t - 1, H: Math.min(10, 2 + len * 0.2), ramp: Math.min(BRIDGE_RAMP, len / 2), style: h.style || 'beam', name: h.name || 'Мост' });
+        a0 = -1;
+      }
+    }
+  }
+  // перила: вода вдоль моста непроходима
+  for (const br of BRIDGES) for (let t = br.a0 - 1; t <= br.a1 + 1; t++) for (const l of [-1, ROAD_W]) {
+    const tx = br.ax === 'x' ? t : br.b + l, ty = br.ax === 'x' ? br.b + l : t;
+    if (inMap(tx, ty) && map[tIdx(tx, ty)] === T_WATER) railMask[tIdx(tx, ty)] = 1;
+  }
+  carveTunnels();          // холм с тоннелем на кольцевой
+  // 6) здания всех городов
+  for (const C of CITIES) buildCityBlocks(C);
+  buildOverpasses();
+  buildTrafficLights();
+  assignShapes();
+  buildMedians();
+  // 7) деревья и пальмы на берегах новых городов
+  for (const C of CITIES) {
+    if (!C.land) continue;
+    const [x0, y0, x1, y1] = C.land;
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      if (map[tIdx(tx, ty)] === T_GRASS && !cityAt(tx, ty) && Math.random() < 0.08)
+        trees.push({ x: (tx + rand(0.2, 0.8)) * TILE, y: (ty + rand(0.2, 0.8)) * TILE, r: rand(16, 24), c: choice(['#2f6b2a', '#3a7a30', '#46873a']) });
+    }
+  }
+  // фонари вдоль трасс и кольцевой (на суше)
+  const lampRow = (ax, b, from, to) => {
+    for (let t = from; t <= to; t += 6) for (const side of [-1, ROAD_W]) {
+      const tx = ax === 'x' ? t : b + side, ty = ax === 'x' ? b + side : t;
+      const tt = tileAt(tx, ty);
+      if (tt === T_GRASS || tt === T_SAND) lamps.push({ x: (tx + 0.5 + (ax === 'x' ? 0 : side < 0 ? 0.35 : -0.35)) * TILE, y: (ty + 0.5 + (ax === 'x' ? (side < 0 ? 0.35 : -0.35) : 0)) * TILE });
+    }
+  };
+  for (const s of [RING.a, RING.b]) { lampRow('x', s, RING.a, RING.b + 3); lampRow('y', s, RING.a, RING.b + 3); }
+  for (const h of HIGHWAYS) lampRow(h.ax, h.b, h.from, h.to);
+}
+
+// Точка на дороге: полоса и направление движения
+function roadSpotAt(x, y) {
+  const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+  if (!inMap(tx, ty)) return null;
+  const vs = vroad[tIdx(tx, ty)], hs = hroad[tIdx(tx, ty)];
+  if (vs >= 0 && hs < 0) {
+    const l = tx - vs, dir = l < 2 ? 1 : 3, lane = (l === 0 || l === 3) ? 0 : 1;
+    return { x: laneCoord(dir, vs, lane), y: (ty + 0.5) * TILE, dir, lane };
+  }
+  if (hs >= 0 && vs < 0) {
+    const l = ty - hs, dir = l < 2 ? 2 : 0, lane = (l === 0 || l === 3) ? 0 : 1;
+    return { x: (tx + 0.5) * TILE, y: laneCoord(dir, hs, lane), dir, lane };
+  }
+  return null;
+}
+
+// Название места для подсказки внизу экрана
+function worldPlaceName(x, y) {
+  const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+  if (tunnelCeil(x, y)) return TUNNELS[0].name;
+  const opn = typeof opAt === 'function' ? opAt(x, y) : null;
+  if (opn) return opn.name;
+  const br = bridgeAt(x, y);
+  if (br) return br.name;
+  if ((tx >= RING.a && tx <= RING.b + 3 && ((ty >= RING.a && ty < RING.a + 4) || (ty >= RING.b && ty < RING.b + 4))) ||
+      (ty >= RING.a && ty <= RING.b + 3 && ((tx >= RING.a && tx < RING.a + 4) || (tx >= RING.b && tx < RING.b + 4)))) return 'Кольцевая дорога';
+  const C = landOf(tx, ty);
+  if (C) {
+    if (C.kind === 'business') return ty < 60 ? 'Нью-Аврора · Северные Башни' : ty < 130 ? 'Нью-Аврора · Сити' : 'Нью-Аврора · Набережная';
+    if (C.kind === 'resort') return 'Сан-Ривьера';
+    if (C.kind === 'suburb') return tx < 90 ? 'Южные Холмы · Сады' : 'Южные Холмы · Промзона';
+  }
+  if (tileAt(tx, ty) === T_WATER && (tx >= 186 || ty >= 193)) return 'Река Аврора';
+  return null;
+}
+
+// Высота и стиль зданий в новых городах
+function pickCityLook(kind, core, tw, th) {
+  const r = Math.random();
+  let h, style;
+  if (kind === 'business') {
+    // деловой центр: стеклянные башни, к центру выше
+    h = rand(16, 32) * (1 + 3.6 * core);
+    if (Math.random() < 0.18 + core * 0.3) h *= rand(1.4, 1.9);
+    if (tw * th <= 4) h = Math.min(h, 40);
+    h = Math.min(h, 200);
+    style = h > 55 ? (r < 0.65 ? 'glass' : 'office') : r < 0.45 ? 'office' : r < 0.75 ? 'brick' : 'glass';
+  } else if (kind === 'resort') {
+    // курорт: пастельные отели и виллы ар-деко
+    h = rand(8, 18) * (1 + 1.6 * core);
+    if (Math.random() < 0.1) h *= 1.8;
+    style = r < 0.45 ? 'deco' : r < 0.85 ? 'apart' : 'shop';
+    if (style === 'shop') h = Math.min(h, rand(6, 10));
+  } else if (kind === 'brickBlock') {
+    h = rand(11, 24); style = 'brick';
+  } else {
+    // пригород: невысокие кирпичные дома и магазины
+    h = rand(6, 13); style = r < 0.55 ? 'brick' : r < 0.85 ? 'shop' : 'deco';
+    if (style === 'shop') h = Math.min(h, 8);
+  }
+  return { h, style };
+}
+
+// Разметка 4-полосной дороги на текстуре земли (TP — пикселей на клетку)
+function roadMarks(g, TP, tx, ty, X, Y) {
+  const vs = vRoadAt(tx, ty), hs = hRoadAt(tx, ty);
+  if (vs >= 0 && hs >= 0) return;                       // перекрёсток — чистый асфальт
+  const vert = vs >= 0, l = vert ? tx - vs : ty - hs;
+  // линия вдоль дороги: pos — смещение поперёк (0..TP), dashed — пунктир
+  const line = (pos, w, color, dashed) => {
+    g.fillStyle = color;
+    if (dashed) { for (const a of [2, 18]) vert ? g.fillRect(X + pos, Y + a, w, 11) : g.fillRect(X + a, Y + pos, 11, w); }
+    else vert ? g.fillRect(X + pos, Y, w, TP) : g.fillRect(X, Y + pos, TP, w);
+  };
+  const W = 'rgba(245,245,245,0.75)', YL = '#e8c23a';
+  const rk = roadKindAt(tx, ty), edge = rk === 'highway' ? YL : W;
+  const median = rk === 'highway' || rk === 'avenue' || rk === 'boulevard';
+  if (l === 0) { line(2, 1.2, edge, false); if (rk === 'highway') line(4.5, 0.8, 'rgba(255,255,255,0.25)', true); }
+  if (l === 3) { line(TP - 3.2, 1.2, edge, false); if (rk === 'highway') line(TP - 5.3, 0.8, 'rgba(255,255,255,0.25)', true); }
+  if (l === 1) {
+    line(0, 1, W, true);
+    if (median) { g.fillStyle = rk === 'highway' ? '#8d8a83' : '#cfc8b5'; vert ? g.fillRect(X + TP - 4, Y, 4, TP) : g.fillRect(X, Y + TP - 4, TP, 4); }
+    else if (rk === 'residential') line(TP - 1, 1.4, W, true);
+    else line(TP - 2.2, 1.2, YL, false);
+  }
+  if (l === 2) {
+    if (median) { g.fillStyle = rk === 'highway' ? '#8d8a83' : '#cfc8b5'; vert ? g.fillRect(X, Y, 4, TP) : g.fillRect(X, Y, TP, 4); }
+    else if (rk !== 'residential') line(1, 1.2, YL, false);
+    line(TP - 1, 1, W, true);
+  }
+  // пешеходный переход у перекрёстка
+  const nA = vert ? [tx, ty - 1] : [tx - 1, ty], nB = vert ? [tx, ty + 1] : [tx + 1, ty];
+  const inter = ([a, b]) => vRoadAt(a, b) >= 0 && hRoadAt(a, b) >= 0;
+  const zA = inter(nA), zB = inter(nB);
+  if (zA || zB) {
+    g.fillStyle = 'rgba(240,240,240,0.85)';
+    const o = zA ? 3 : TP - 13;
+    for (let i = 0; i < 6; i++) vert ? g.fillRect(X + 2 + i * 5.2, Y + o, 3, 10) : g.fillRect(X + o, Y + 2 + i * 5.2, 10, 3);
+    // стоп-линия перед переходом на своей полосе
+    const incoming = vert ? (zB ? l < 2 : l >= 2) : (zB ? l >= 2 : l < 2);
+    if (incoming) { g.fillStyle = 'rgba(250,250,250,0.9)'; const s = zA ? 15 : TP - 17; vert ? g.fillRect(X, Y + s, TP, 2) : g.fillRect(X + s, Y, 2, TP); }
+  }
+}
+
+/* =====================================================================
+   3D: частные дома, склады, мосты, фонтаны (вызывается из buildStatic)
+   ===================================================================== */
+function drawSmallBuilding(B, b) {
+  const cx = (b.x + b.w / 2) * S, cz = (b.y + b.h / 2) * S, w = b.w * S, d = b.h * S, h = b.h3d;
+  const wallC = col(b.roof), T = TILE * S;
+  if (b.style === 'house') {
+    const roofC = col(b.roofTile || '#7a2e22'), frame = col('#f4f1ea'), glass = C.glass;
+    // дом занимает 2×2 клетки: сам дом поменьше, вокруг — садик с забором
+    const hw = w * 0.62, hd = d * 0.6, hx = cx, hz = cz - d * 0.08;
+    B.push(cx, 0.06, cz, w, 0.12, d, 0, col('#4f9a3e'));                     // газон
+    B.push(hx, h / 2, hz, hw, h, hd, 0, wallC, 0, 1);
+    B.push(hx, 0.3, hz, hw + 0.3, 0.6, hd + 0.3, 0, col('#8d8a84'));          // цоколь
+    const along = hw >= hd, span = along ? hd : hw, len = along ? hw : hd;
+    const rh = span * 0.42, half = span / 2, slope = Math.atan2(rh, half), sl = Math.hypot(rh, half) + 0.45;
+    for (const s of [-1, 1]) {
+      if (along) B.push(hx, h + rh / 2, hz + s * half / 2, len + 0.7, 0.2, sl, 0, roofC, 0, 0, 0, s * slope);
+      else B.push(hx + s * half / 2, h + rh / 2, hz, len + 0.7, 0.2, sl, Math.PI / 2, roofC, 0, 0, 0, -s * slope);
+    }
+    // фронтон (под крышей) и труба
+    B.push(hx, h + rh * 0.32, hz, along ? len : span * 0.5, rh * 0.62, along ? span * 0.5 : len, 0, wallC);
+    B.push(hx + (along ? len * 0.28 : half * 0.45), h + rh * 0.85, hz + (along ? half * 0.45 : len * 0.28), 0.6, 1.8, 0.6, 0, col('#7b4a3a'));
+    // дверь, крыльцо, окна с рамами
+    B.push(hx, 1.05, hz + hd / 2 + 0.05, 1.0, 2.1, 0.1, 0, col('#5a3a24'));
+    B.push(hx, 0.15, hz + hd / 2 + 0.8, 2.2, 0.3, 1.4, 0, col('#b9b4aa'));
+    B.push(hx, 2.4, hz + hd / 2 + 0.7, 2.4, 0.12, 1.5, 0, roofC);
+    for (const s of [-1, 1]) {
+      for (const [px, pz, sx, sz] of [[hx + s * hw * 0.3, hz + hd / 2 + 0.04, 1.3, 0.06], [hx + s * hw * 0.3, hz - hd / 2 - 0.04, 1.3, 0.06], [hx + s * (hw / 2 + 0.04), hz, 0.06, 1.3]]) {
+        B.push(px, 1.6, pz, sx + (sx > 0.1 ? 0.2 : 0.02), 1.4, sz + (sz > 0.1 ? 0.2 : 0.02), 0, frame);
+        B.push(px, 1.6, pz, sx, 1.15, sz, 0, glass, 0, 4);
+      }
+    }
+    // забор и почтовый ящик
+    const fc = col('#f0ece4');
+    for (const s of [-1, 1]) {
+      B.push(cx, 0.45, cz + s * (d / 2 - 0.1), w, 0.9, 0.08, 0, fc);
+      B.push(cx + s * (w / 2 - 0.1), 0.45, cz, 0.08, 0.9, d, 0, fc);
+    }
+    B.push(cx + w * 0.3, 0.6, cz + d / 2 - 0.3, 0.3, 0.3, 0.5, 0, col('#c23a3a'));
+    return;
+  }
+  // склад: гофрированные стены, ворота к площадке, рампа, контейнеры
+  const dark = col(shade(b.roof, -30));
+  B.push(cx, h / 2, cz, w, h, d, 0, wallC, 0, 1);
+  for (let x = -w / 2 + 1; x < w / 2; x += 2) for (const s of [-1, 1]) B.push(cx + x, h / 2, cz + s * (d / 2 + 0.06), 0.18, h, 0.12, 0, dark);
+  B.push(cx, h + 0.35, cz, w + 0.5, 0.7, d + 0.5, 0, dark);
+  for (let x = -w / 2 + 3; x < w / 2 - 2; x += 6) B.push(cx + x, h + 0.75, cz, 1.4, 0.2, d * 0.8, 0, C.glass, 0, 4);   // световые фонари на крыше
+  const nDoors = Math.max(2, Math.floor(w / 9));
+  for (let i = 0; i < nDoors; i++) {
+    const x = cx - w / 2 + w * (i + 0.5) / nDoors;
+    B.push(x, 2.3, cz + d / 2 + 0.08, 3.6, 4.6, 0.1, 0, col('#c9c9c2'));
+    for (let y = 0.5; y < 4.6; y += 0.5) B.push(x, y, cz + d / 2 + 0.14, 3.6, 0.05, 0.04, 0, col('#9a9a94'));
+    B.push(x, 0.6, cz + d / 2 + 1.2, 4, 1.2, 2.2, 0, col('#a8a49c'));
+    B.push(x + 2.1, 4.9, cz + d / 2 + 0.3, 0.4, 0.25, 0.4, 0, C.bulb, 1.4);
+  }
+  if (b.neon) B.push(cx, h - 1.3, cz + d / 2 + 0.15, w * 0.4, 1.2, 0.1, 0, col(b.neon), 1.6);
+  const cols = ['#c23a2a', '#2a6ac2', '#2a9a4a', '#d8a020', '#6a6a72'];
+  for (const s of [-1, 1]) if (Math.random() < 0.8) {
+    const x = cx + s * w * 0.28, z = cz + d / 2 + T * 1.8, cc = col(choice(cols));
+    B.push(x, 1.3, z, 6, 2.6, 2.4, 0, cc);
+    for (let k = -2; k <= 2; k++) B.push(x + k * 1.2, 1.3, z, 0.08, 2.6, 2.46, 0, col(shade(choice(cols), -40)));
+    if (Math.random() < 0.5) B.push(x, 3.9, z, 6, 2.6, 2.4, 0, col(choice(cols)));
+  }
+}
+
+// Мосты: настил с разметкой, перила, опоры в воде, фонари, у больших — пилоны с тросами или арка
+function bridgeStatic(B) {
+  const T = TILE * S;
+  const asphalt = col('#3a3b40'), girder = col('#b9b6ae'), rail = col('#d8d8dc'), steel = col('#c0392b');
+  for (const br of BRIDGES) {
+    const X = br.ax === 'x';
+    const len = br.a1 - br.a0 + 1, mid = br.b + ROAD_W / 2;
+    const P = (al, ac, y) => X ? [al * T, y, ac * T] : [ac * T, y, al * T];
+    const yaw = X ? 0 : Math.PI / 2;
+    const hAt = al => X ? groundH(al * TILE, mid * TILE) : groundH(mid * TILE, al * TILE);
+    const towerCol = br.style === 'suspension' ? (br.b === 61 ? col('#d4553a') : col('#e8e4dc')) : girder;
+    for (let t = br.a0 - 0.5; t <= br.a1 + 1; t += 0.5) {
+      const al = t + 0.25, h = hAt(al), pitch = Math.atan2(hAt(al + 0.3) - hAt(al - 0.3), 0.6 * T);
+      const p = P(al, mid, h - 0.45);
+      B.push(p[0], p[1], p[2], T * 0.52, 0.9, ROAD_W * T + 3.2, yaw, asphalt, 0, 0, pitch);         // настил
+      const g = P(al, mid, h - 1.3);
+      B.push(g[0], g[1], g[2], T * 0.52, 0.9, ROAD_W * T + 2.4, yaw, girder, 0, 0, pitch);          // балка снизу
+      // тротуары и перила
+      for (const s of [-1, 1]) {
+        const ac = mid + s * (ROAD_W / 2 + 0.15);
+        const sw = P(al, ac, h + 0.12);
+        B.push(sw[0], sw[1], sw[2], T * 0.52, 0.25, 1.2, yaw, girder, 0, 0, pitch);
+        const r = P(al, mid + s * (ROAD_W / 2 + 0.3), h + 0.75);
+        B.push(r[0], r[1], r[2], T * 0.52, 0.1, 0.12, yaw, rail, 0, 0, pitch);
+        const r2 = P(al, mid + s * (ROAD_W / 2 + 0.3), h + 0.45);
+        B.push(r2[0], r2[1], r2[2], T * 0.08, 0.6, 0.1, yaw, rail, 0, 0, pitch);
+      }
+      // разметка: двойная жёлтая по центру и пунктир между полосами
+      const ym = P(al, mid, h + 0.02);
+      for (const o of [-0.12, 0.12]) { const q = P(al, mid + o / T, h + 0.02); B.push(q[0], q[1], q[2], T * 0.5, 0.03, 0.12, yaw, col('#e8c23a'), 0, 0, pitch); }
+      if (Math.floor(t * 2) % 3 === 0) for (const o of [-1, 1]) { const q = P(al, mid + o, h + 0.02); B.push(q[0], q[1], q[2], T * 0.45, 0.03, 0.12, yaw, col('#eeeeee'), 0, 0, pitch); }
+      // опоры в воду
+      if (Math.round(t * 2) % 12 === 0 && t > br.a0 && t < br.a1) for (const s of [-1, 1]) {
+        const top = h - 1.7, bot = -4;
+        const q = P(al, mid + s * 1.3, (top + bot) / 2);
+        B.push(q[0], q[1], q[2], 2.2, top - bot, 2.2, yaw, girder);
+      }
+      // фонари на мосту
+      if (Math.round(t * 2) % 10 === 5) for (const s of [-1, 1]) {
+        const q = P(al, mid + s * (ROAD_W / 2 + 0.25), h + 3.2);
+        B.push(q[0], q[1], q[2], 0.18, 6, 0.18, 0, C.lampPole);
+        const lq = P(al, mid + s * (ROAD_W / 2 - 0.1), h + 6.1);
+        B.push(lq[0], lq[1], lq[2], 0.9, 0.2, 0.9, 0, C.lampPole);
+        B.push(lq[0], lq[1] - 0.15, lq[2], 0.55, 0.1, 0.55, 0, C.bulb, 1.6);
+      }
+    }
+    // висячий мост: два пилона и провисающие тросы с подвесками
+    if (br.style === 'suspension') {
+      const t1 = br.a0 + len * 0.27, t2 = br.a0 + len * 0.73, H = 34;
+      for (const tt of [t1, t2]) {
+        const h = hAt(tt);
+        for (const s of [-1, 1]) {
+          const q = P(tt, mid + s * (ROAD_W / 2 + 0.55), (h + H) / 2 - 2);
+          B.push(q[0], q[1], q[2], 2.0, h + H + 4, 1.6, yaw, towerCol);
+        }
+        for (const y of [h + 9, h + H - 4, h + H]) { const q = P(tt, mid, y); B.push(q[0], q[1], q[2], 1.6, 1.4, ROAD_W * T + 6, yaw, towerCol); }
+        const q = P(tt, mid, h + H + 1.2); B.push(q[0], q[1], q[2], 0.6, 0.6, 0.6, 0, C.red, 2.5);
+      }
+      // трос: якорь у начала — пилон — провис — пилон — якорь в конце
+      const cableY = al => {
+        const top = hAt(t1) + H - 1;
+        if (al <= t1) return hAt(br.a0) + 2 + (top - hAt(br.a0) - 2) * Math.pow((al - br.a0) / (t1 - br.a0), 1.3);
+        if (al >= t2) return hAt(br.a1) + 2 + (top - hAt(br.a1) - 2) * Math.pow((br.a1 + 1 - al) / (br.a1 + 1 - t2), 1.3);
+        const u = (al - t1) / (t2 - t1);
+        return top - (top - hAt((t1 + t2) / 2) - 2.5) * (1 - Math.pow(2 * u - 1, 2));
+      };
+      for (const s of [-1, 1]) {
+        const ac = mid + s * (ROAD_W / 2 + 0.55);
+        for (let al = br.a0; al < br.a1 + 1; al += 0.5) {
+          const y0 = cableY(al), y1 = cableY(al + 0.5), c0 = P(al + 0.25, ac, (y0 + y1) / 2);
+          const pitch = Math.atan2(y1 - y0, 0.5 * T), L = Math.hypot(y1 - y0, 0.5 * T);
+          B.push(c0[0], c0[1], c0[2], L + 0.1, 0.4, 0.4, yaw, towerCol, 0, 0, pitch);
+          if (Math.round(al * 2) % 2 === 0 && Math.abs(al - t1) > 0.6 && Math.abs(al - t2) > 0.6) {
+            const h = hAt(al), hy = (y0 + h) / 2, hq = P(al, ac, hy);
+            if (y0 - h > 1.2) B.push(hq[0], hq[1], hq[2], 0.1, y0 - h, 0.1, 0, rail);
+          }
+        }
+      }
+    }
+    // арочный мост: две красные стальные арки над дорогой
+    if (br.style === 'arch') {
+      const A0 = br.a0 + 1.5, A1 = br.a1 - 0.5, AH = 18;
+      for (const s of [-1, 1]) {
+        const ac = mid + s * (ROAD_W / 2 + 0.5);
+        for (let al = A0; al < A1; al += 0.5) {
+          const u0 = (al - A0) / (A1 - A0), u1 = (al + 0.5 - A0) / (A1 - A0);
+          const y0 = hAt(al) + AH * Math.sin(Math.PI * u0), y1 = hAt(al + 0.5) + AH * Math.sin(Math.PI * u1);
+          const c0 = P(al + 0.25, ac, (y0 + y1) / 2);
+          B.push(c0[0], c0[1], c0[2], Math.hypot(y1 - y0, 0.5 * T) + 0.15, 1.1, 0.9, yaw, steel, 0, 0, Math.atan2(y1 - y0, 0.5 * T));
+          if (Math.round(al * 2) % 3 === 0) { const h = hAt(al), q = P(al, ac, (y0 + h) / 2); if (y0 - h > 1) B.push(q[0], q[1], q[2], 0.14, y0 - h, 0.14, 0, steel); }
+        }
+      }
+      for (let al = A0 + 3; al < A1 - 3; al += 3) {
+        const u = (al - A0) / (A1 - A0), y = hAt(al) + AH * Math.sin(Math.PI * u);
+        if (y - hAt(al) > 6) { const q = P(al, mid, y); B.push(q[0], q[1], q[2], 0.5, 0.5, ROAD_W * T + 1, yaw, steel); }
+      }
+    }
+  }
+}
+
+function fountainStatic(B) {
+  const stone = col('#d9d2c3'), water = col('#4fb6e8');
+  for (const f of fountains) {
+    const x = f.x * S, z = f.y * S;
+    addObstacle(f.x, f.y, 40);
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2;
+      B.push(x + Math.cos(a) * 3.2, 0.4, z + Math.sin(a) * 3.2, 1.75, 0.8, 0.5, a + Math.PI / 2, stone);
+    }
+    B.push(x, 0.5, z, 6.2, 0.1, 6.2, 0, water, 0.25, 4);
+    B.push(x, 1.2, z, 0.8, 2.4, 0.8, 0, stone);
+    B.push(x, 2.45, z, 2.4, 0.25, 2.4, 0.4, stone);
+    B.push(x, 2.6, z, 2.1, 0.08, 2.1, 0.4, water, 0.3, 4);
+    B.push(x, 3.3, z, 0.3, 1.4, 0.3, 0, stone);
+  }
+}
+
+/* =====================================================================
+   СВЕТОФОРЫ — на каждом перекрёстке с 3–4 направлениями.
+   Цикл 24 с: по горизонтали зелёный 9 с, жёлтый 2, все красные 1;
+   потом так же по вертикали. У каждого перекрёстка свой сдвиг.
+   ===================================================================== */
+const LIGHTS = [];
+let lightGrid = null;
+const LIGHT_CYCLE = 24;
+function buildTrafficLights() {
+  LIGHTS.length = 0;
+  lightGrid = new Int32Array(MAP_SIZE * MAP_SIZE).fill(-1);
+  const seen = new Set();
+  for (let ty = 0; ty < MAP_SIZE; ty++) for (let tx = 0; tx < MAP_SIZE; tx++) {
+    const i = tIdx(tx, ty), vs = vroad[i], hs = hroad[i];
+    if (vs < 0 || hs < 0) continue;
+    const key = vs * 1000 + hs;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const arm = {
+      w: hRoadAt(vs - 1, hs + 1) === hs, e: hRoadAt(vs + ROAD_W, hs + 1) === hs,
+      n: vRoadAt(vs + 1, hs - 1) === vs, s: vRoadAt(vs + 1, hs + ROAD_W) === vs
+    };
+    const cnt = arm.w + arm.e + arm.n + arm.s;
+    if (cnt < 3 || map[tIdx(vs + 1, hs + 1)] === T_BRIDGE) continue;
+    const id = LIGHTS.length;
+    LIGHTS.push({ vs, hs, arm, off: ((vs * 7 + hs * 13) % LIGHT_CYCLE) });
+    for (let dy = 0; dy < ROAD_W; dy++) for (let dx = 0; dx < ROAD_W; dx++) lightGrid[tIdx(vs + dx, hs + dy)] = id;
+  }
+}
+// сигнал для оси движения: 'g' зелёный, 'y' жёлтый, 'r' красный
+function lightFor(L, horiz) {
+  const t = ((typeof time === 'number' ? time : 0) + L.off) % LIGHT_CYCLE;
+  if (horiz) return t < 9 ? 'g' : t < 11 ? 'y' : 'r';
+  return t >= 12 && t < 21 ? 'g' : t >= 21 && t < 23 ? 'y' : 'r';
+}
+function lightAtTile(tx, ty) { return inMap(tx, ty) && lightGrid ? lightGrid[tIdx(tx, ty)] : -1; }
+// Расстояние (px) от бампера до стоп-линии, если впереди красный; иначе null
+function redLightAhead(c) {
+  if (!lightGrid) return null;
+  const dv = DIRS[c.dir], front = c.T.len / 2;
+  if (lightAtTile(Math.floor(c.x / TILE), Math.floor(c.y / TILE)) >= 0) return null;   // уже на перекрёстке — проезжаем
+  const fx = c.x + dv.x * front, fy = c.y + dv.y * front;
+  for (let d = 6; d <= 170; d += 16) {
+    const id = lightAtTile(Math.floor((fx + dv.x * d) / TILE), Math.floor((fy + dv.y * d) / TILE));
+    if (id < 0) continue;
+    const L = LIGHTS[id], horiz = c.dir === 0 || c.dir === 2;
+    const st = lightFor(L, horiz);
+    let gap;
+    if (c.dir === 0) gap = L.vs * TILE - fx; else if (c.dir === 2) gap = fx - (L.vs + ROAD_W) * TILE;
+    else if (c.dir === 1) gap = L.hs * TILE - fy; else gap = fy - (L.hs + ROAD_W) * TILE;
+    gap -= 14;   // стоп-линия перед переходом
+    if (st === 'g') return null;
+    if (st === 'y' && gap < 30) return null;   // уже не успеть остановиться — проезжаем
+    return Math.max(0, gap);
+  }
+  return null;
+}
+
+// Позиции светофоров: для каждого въезда — столб на ближнем правом углу и стрела над полосами
+function lightPoles(L) {
+  const { vs, hs, arm } = L, res = [], o = 0.35;
+  // dir: куда едут машины, которых регулирует этот столб
+  if (arm.w) res.push({ dir: 0, px: vs - o, py: hs + ROAD_W + o, ex: vs - o, ey: hs + 2.1, face: Math.PI });
+  if (arm.e) res.push({ dir: 2, px: vs + ROAD_W + o, py: hs - o, ex: vs + ROAD_W + o, ey: hs + 1.9, face: 0 });
+  if (arm.n) res.push({ dir: 1, px: vs - o, py: hs - o, ex: vs + 1.9, ey: hs - o, face: -Math.PI / 2 });
+  if (arm.s) res.push({ dir: 3, px: vs + ROAD_W + o, py: hs + ROAD_W + o, ex: vs + 2.1, ey: hs + ROAD_W + o, face: Math.PI / 2 });
+  return res;
+}
+const LIGHT_H = 5.6;
+function trafficLightStatic(B) {
+  const pole = col('#2a2d33'), box = col('#15171b'), back = col('#c9a227');
+  const T = TILE * S;
+  for (const L of LIGHTS) for (const p of lightPoles(L)) {
+    const x = p.px * T, z = p.py * T, ex = p.ex * T, ez = p.ey * T;
+    B.push(x, 0.15, z, 0.6, 0.3, 0.6, 0, pole);                   // основание
+    B.push(x, LIGHT_H / 2, z, 0.22, LIGHT_H, 0.22, 0, pole);       // столб
+    const ax = (x + ex) / 2, az = (z + ez) / 2, len = Math.hypot(ex - x, ez - z);
+    B.push(ax, LIGHT_H - 0.1, az, Math.abs(ex - x) + 0.16, 0.14, Math.abs(ez - z) + 0.16, 0, pole);   // стрела
+    // секция над полосами и маленькая на столбе
+    const fx = Math.cos(p.face), fz = Math.sin(p.face);
+    for (const [hx, hz, hy] of [[ex, ez, LIGHT_H - 0.75], [x + fx * 0.25, z + fz * 0.25, 3.0]]) {
+      B.push(hx, hy, hz, 0.46, 1.3, 0.46, 0, box);
+      B.push(hx - fx * 0.24, hy, hz - fz * 0.24, Math.abs(fz) * 0.6 + 0.05, 1.45, Math.abs(fx) * 0.6 + 0.05, 0, back);   // жёлтая рамка-экран сзади
+    }
+    // кнопка перехода
+    B.push(x - fz * 0.18, 1.1, z + fx * 0.18, 0.12, 0.2, 0.12, 0, col('#e8e2cc'));
+    addObstacle(p.px * TILE, p.py * TILE, 7);
+  }
+}
+const LIGHT_COLS = { r: [1, 0.12, 0.08], y: [1, 0.72, 0.05], g: [0.1, 1, 0.35] };
+const LIGHT_OFF = [0.16, 0.16, 0.17];
+function trafficLightDynamic(D, SP, nearFn) {
+  const T = TILE * S;
+  for (const L of LIGHTS) {
+    if (!nearFn((L.vs + 2) * TILE, (L.hs + 2) * TILE, 1700)) continue;
+    for (const p of lightPoles(L)) {
+      const st = lightFor(L, p.dir === 0 || p.dir === 2);
+      const fx = Math.cos(p.face), fz = Math.sin(p.face);
+      const x = p.px * T, z = p.py * T, ex = p.ex * T, ez = p.ey * T;
+      for (const [hx, hz, hy, big] of [[ex, ez, LIGHT_H - 0.75, 1], [x + fx * 0.25, z + fz * 0.25, 3.0, 0]]) {
+        ['r', 'y', 'g'].forEach((k, j) => {
+          const on = st === k, cc = on ? LIGHT_COLS[k] : LIGHT_OFF;
+          const ly = hy + 0.4 - j * 0.4;
+          D.push(hx + fx * 0.24, ly, hz + fz * 0.24, 0.26, 0.26, 0.26, 0, cc, on ? 3 : 0);
+          if (on && big) SP.push(hx + fx * 0.4, ly, hz + fz * 0.4, 1.3, cc[0], cc[1], cc[2], 0.55, 0, 3);
+        });
+      }
+    }
+  }
+}
+
+/* =====================================================================
+   ФОРМЫ ЗДАНИЙ — не только коробки:
+   stepped — ступенчатая башня, podium — башня на подиуме, L — Г-образный дом,
+   twin — башни-близнецы, round — круглая стеклянная башня, court — дом-«П» с двором
+   ===================================================================== */
+function assignShapes() {
+  for (const b of buildings) {
+    if (b.icon || b.label || b.shape || !['glass', 'office', 'deco', 'apart', 'brick'].includes(b.style)) continue;
+    const tw = Math.round((b.w + 6) / TILE), th = Math.round((b.h + 6) / TILE), big = tw >= 3 && th >= 3;
+    const r = Math.random();
+    let s = 'box';
+    if (b.h3d > 45 && big) s = r < 0.25 ? 'round' : r < 0.45 ? 'twin' : r < 0.7 ? 'stepped' : r < 0.9 ? 'podium' : 'box';
+    else if (b.h3d > 22 && big) s = r < 0.3 ? 'stepped' : r < 0.55 ? 'podium' : r < 0.75 ? 'L' : 'box';
+    else if (big) s = b.style === 'apart' && r < 0.4 ? 'court' : r < 0.35 ? 'L' : r < 0.45 ? 'stepped' : 'box';
+    else if (tw >= 2 && th >= 2 && r < 0.25) s = 'L';
+    b.shape = s;
+    b.flip = randInt(0, 3);
+  }
+}
+
+// Одна «секция» здания: объём, полосы окон, карниз
+function bldMass(B, b, cx, cz, w, d, y0, y1, c, rim, glass) {
+  if (y1 - y0 < 0.5 || w < 0.5 || d < 0.5) return;
+  if (glass) {
+    B.push(cx, (y0 + y1) / 2, cz, w, y1 - y0, d, 0, c, 0, 4);
+    const nx = Math.max(2, Math.round(w / 3)), nz = Math.max(2, Math.round(d / 3));
+    for (let i = 1; i < nx; i++) B.push(cx - w / 2 + w * i / nx, (y0 + y1) / 2, cz, 0.12, y1 - y0, d + 0.06, 0, rim);
+    for (let i = 1; i < nz; i++) B.push(cx, (y0 + y1) / 2, cz - d / 2 + d * i / nz, w + 0.06, y1 - y0, 0.12, 0, rim);
+    for (let yy = y0 + 6.6; yy < y1 - 1; yy += 6.6) B.push(cx, yy, cz, w + 0.08, 0.18, d + 0.08, 0, rim);
+  } else {
+    B.push(cx, (y0 + y1) / 2, cz, w, y1 - y0, d, 0, c, 0, 1 + Math.random());
+    if (b.style === 'office') for (let yy = Math.max(4, y0) + 1.65; yy < y1 - 1.5; yy += 3.3) B.push(cx, yy, cz, w + 0.08, 1.8, d + 0.08, 0, C.glass, 0, 4);
+    else for (let yy = y0 + 6.6; yy < y1 - 2; yy += 6.6) B.push(cx, yy, cz, w + 0.14, 0.14, d + 0.14, 0, rim);
+  }
+  B.push(cx, y1 + 0.25, cz, w + 0.4, 0.5, d + 0.4, 0, rim);
+}
+// круглая башня: стены из 16 граней + кольца-перекрытия
+function bldRound(B, cx, cz, r, y0, y1, c, rim) {
+  const N = 16, side = 2 * r * Math.tan(Math.PI / N) + 0.08;
+  for (let i = 0; i < N; i++) {
+    const a = i / N * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+    B.push(cx + ca * (r - 0.4), (y0 + y1) / 2, cz + sa * (r - 0.4), 0.8, y1 - y0, side, a, c, 0, 4);
+    for (let yy = y0 + 6.6; yy < y1 - 1; yy += 6.6) B.push(cx + ca * (r + 0.02), yy, cz + sa * (r + 0.02), 0.16, 0.2, side + 0.05, a, rim);
+    B.push(cx + ca * (r - 0.2), y1 + 0.3, cz + sa * (r - 0.2), 0.6, 0.6, side + 0.1, a, rim);
+  }
+  for (let i = 0; i < 4; i++) B.push(cx, y1 - 0.2, cz, r * 1.85, 0.4, r * 0.8, i * Math.PI / 4, rim);   // крыша
+}
+function drawShapedBuilding(B, b) {
+  const cx = (b.x + b.w / 2) * S, cz = (b.y + b.h / 2) * S, w = b.w * S, d = b.h * S, h = b.h3d;
+  const c = b.style === 'glass' ? col(choice(['#2a4a66', '#1f3d4f', '#3a5570', '#28465a', '#4a5a6a'])) : col(b.roof);
+  const rim = col(b.edge), glass = b.style === 'glass';
+  const sx = b.flip & 1 ? -1 : 1, sz = b.flip & 2 ? -1 : 1;
+  let roofH = h, crown = null;
+  switch (b.shape) {
+    case 'stepped': {
+      const t = [[1, 0, 0.45], [0.78, 0.45, 0.78], [0.56, 0.78, 1]];
+      for (const [k, a0, a1] of t) bldMass(B, b, cx, cz, w * k, d * k, h * a0, h * a1, c, rim, glass);
+      crown = [w * 0.4, d * 0.4];
+      break;
+    }
+    case 'podium': {
+      const ph = Math.min(12, h * 0.28);
+      bldMass(B, b, cx, cz, w, d, 0, ph, col(b.roof), rim, false);
+      const kw = 0.58, kd = 0.58, ox = sx * w * 0.14, oz = sz * d * 0.14;
+      bldMass(B, b, cx + ox, cz + oz, w * kw, d * kd, ph, h, c, rim, glass);
+      // сад на крыше подиума
+      B.push(cx - ox * 1.9, ph + 0.6, cz - oz * 1.9, w * 0.3, 0.3, d * 0.3, 0, col('#4f8f3e'));
+      crown = [w * kw * 0.5, d * kd * 0.5, cx + ox, cz + oz];
+      break;
+    }
+    case 'L': {
+      // длинное крыло во всю ширину и крыло поуже во всю глубину
+      const h2 = h * rand(0.55, 0.9);
+      bldMass(B, b, cx, cz + sz * d * 0.25, w, d * 0.5, 0, h, c, rim, glass);
+      bldMass(B, b, cx + sx * w * 0.25, cz - sz * d * 0.25, w * 0.5, d * 0.5, 0, h2, c, rim, glass);
+      // двор: газон и скамейки
+      B.push(cx - sx * w * 0.25, 0.08, cz - sz * d * 0.25, w * 0.48, 0.16, d * 0.48, 0, col('#5a9a48'));
+      B.push(cx - sx * w * 0.25, 0.9, cz - sz * d * 0.25, 0.8, 1.8, 0.8, 0, col('#d9d2c3'));
+      crown = null; roofH = h;
+      break;
+    }
+    case 'court': {
+      // дом буквой «П» с зелёным двором
+      const t = Math.min(w, d) * 0.32;
+      bldMass(B, b, cx, cz + sz * (d / 2 - t / 2), w, t, 0, h, c, rim, false);
+      bldMass(B, b, cx - w / 2 + t / 2, cz - sz * t / 2, t, d - t, 0, h, c, rim, false);
+      bldMass(B, b, cx + w / 2 - t / 2, cz - sz * t / 2, t, d - t, 0, h, c, rim, false);
+      B.push(cx, 0.08, cz - sz * t / 2, w - 2 * t, 0.16, d - t, 0, col('#5a9a48'));
+      for (let i = 0; i < 3; i++) B.push(cx + (i - 1) * (w - 2 * t) * 0.3, 1.6, cz - sz * t / 2, 1.2, 3.2, 1.2, 0, col('#2f6b2a'));
+      break;
+    }
+    case 'twin': {
+      const ph = Math.min(10, h * 0.2);
+      bldMass(B, b, cx, cz, w, d, 0, ph, col(b.roof), rim, false);
+      const tw = w * 0.4, td = d * 0.62;
+      bldMass(B, b, cx - w * 0.26, cz, tw, td, ph, h, c, rim, glass);
+      bldMass(B, b, cx + w * 0.26, cz, tw, td, ph, h * 0.86, c, rim, glass);
+      // переход между башнями
+      B.push(cx, h * 0.62, cz, w * 0.14, 3.2, td * 0.4, 0, glass ? c : C.glass, 0, 4);
+      B.push(cx, h * 0.62 + 1.7, cz, w * 0.16, 0.25, td * 0.44, 0, rim);
+      for (const [x, hh] of [[cx - w * 0.26, h], [cx + w * 0.26, h * 0.86]]) {
+        B.push(x, hh + 4.5, cz, 0.3, 9, 0.3, 0, C.grey);
+        B.push(x, hh + 9.2, cz, 0.4, 0.4, 0.4, 0, C.red, 2.5);
+      }
+      break;
+    }
+    case 'round': {
+      const r = Math.min(w, d) / 2 * 0.95;
+      bldMass(B, b, cx, cz, w, d, 0, 5.5, col(b.roof), rim, false);     // подиум
+      bldRound(B, cx, cz, r * 0.9, 5.5, h, c, rim);
+      bldRound(B, cx, cz, r * 0.62, h, h + 6, c, rim);
+      B.push(cx, h + 6.6, cz, r * 0.9, 0.3, r * 0.9, 0.785, col(b.neon || '#bfefff'), 1.8);
+      B.push(cx, h + 12, cz, 0.3, 11, 0.3, 0, C.grey);
+      B.push(cx, h + 17.6, cz, 0.4, 0.4, 0.4, 0, C.red, 2.5);
+      break;
+    }
+  }
+  if (crown) {
+    const [cw, cd, ccx = cx, ccz = cz] = crown;
+    B.push(ccx, roofH + 1.4, ccz, cw, 2.2, cd, 0, rim);
+    B.push(ccx, roofH + 2.6, ccz, cw * 1.03, 0.25, cd * 1.03, 0, col(b.neon || '#ffe7a0'), 1.6);
+    if (roofH > 40) { B.push(ccx, roofH + 8, ccz, 0.25, 10, 0.25, 0, C.grey); B.push(ccx, roofH + 13.2, ccz, 0.35, 0.35, 0.35, 0, C.red, 2.5); }
+  }
+  // первый этаж: витрины по периметру участка (кроме двора)
+  if (b.shape !== 'L' && b.shape !== 'court') {
+    B.push(cx, 1.45, cz, w + 0.08, 2.5, d + 0.08, 0, C.glass, 0, 4);
+    B.push(cx, 2.95, cz, w + 0.3, 0.32, d + 0.3, 0, rim);
+  }
+  if (b.neon) {
+    const nc = col(b.neon);
+    B.push(cx, 3.2, cz - d / 2 - 0.06, w + 0.1, 0.22, 0.12, 0, nc, 1.6);
+    B.push(cx, 3.2, cz + d / 2 + 0.06, w + 0.1, 0.22, 0.12, 0, nc, 1.6);
+  }
+}
+
+/* =====================================================================
+   ВИДЫ ДОРОГ
+   highway — кольцевая и трассы: светлый бетон, жёлтые края, отбойник посередине
+   avenue  — главные проспекты делового центра: разделительная полоса с деревьями
+   boulevard — бульвары курорта: тёплый асфальт и пальмы посередине
+   old     — старый город: тёмный асфальт с заплатками
+   residential — пригород: светлый асфальт, белая пунктирная осевая
+   street  — обычная улица
+   ===================================================================== */
+function cityRoadMajor(C, b, vert) {
+  const o = vert ? C.x0 : C.y0, i = Math.round((b - o) / CITY_P), n = vert ? C.nbx : C.nby;
+  return i % 3 === 0 && i > 0 && i < n;
+}
+function roadKindAt(tx, ty) {
+  const vs = vRoadAt(tx, ty), hs = hRoadAt(tx, ty);
+  const C = cityAt(tx, ty);
+  if (!C) return 'highway';
+  const major = vs >= 0 && hs < 0 ? cityRoadMajor(C, vs, true) : hs >= 0 && vs < 0 ? cityRoadMajor(C, hs, false) : false;
+  if (C.kind === 'old') return 'old';
+  if (C.kind === 'business') return major ? 'avenue' : 'street';
+  if (C.kind === 'resort') return major ? 'boulevard' : 'street';
+  return 'residential';
+}
+const ROAD_COLORS = { highway: '#4b4c51', avenue: '#2e2f35', boulevard: '#4a4044', old: '#37363a', residential: '#48484c', street: '#3c3c42' };
+
+const MEDIANS = [];
+function buildMedians() {
+  MEDIANS.length = 0;
+  const isInter = (x, y) => vRoadAt(x, y) >= 0 && hRoadAt(x, y) >= 0;
+  for (let ty = 0; ty < MAP_SIZE; ty++) for (let tx = 0; tx < MAP_SIZE; tx++) {
+    if (map[tIdx(tx, ty)] !== T_ROAD || isInter(tx, ty) || (typeof overpassAtTile === 'function' && overpassAtTile(tx, ty))) continue;
+    const vs = vRoadAt(tx, ty), hs = hRoadAt(tx, ty);
+    const vert = vs >= 0;
+    if ((vert ? tx - vs : ty - hs) !== 1) continue;            // осевая — между 2-й и 3-й клеткой
+    // у перекрёстка разделителя нет: там поворачивают налево
+    if (vert ? (isInter(tx, ty - 1) || isInter(tx, ty + 1)) : (isInter(tx - 1, ty) || isInter(tx + 1, ty))) continue;
+    const kind = roadKindAt(tx, ty);
+    if (kind !== 'highway' && kind !== 'avenue' && kind !== 'boulevard') continue;
+    const m = { x: vert ? (vs + 2) * TILE : (tx + 0.5) * TILE, y: vert ? (ty + 0.5) * TILE : (hs + 2) * TILE, vert, kind, k: vert ? ty : tx };
+    MEDIANS.push(m);
+    if (kind !== 'highway' && m.k % 2 === 0) trees.push({ x: m.x, y: m.y, r: kind === 'boulevard' ? 15 : 13, c: kind === 'boulevard' ? '#3a7a30' : '#2f6b2a', median: true });
+  }
+}
+function medianStatic(B) {
+  const T = TILE * S, concrete = col('#b9b6ae'), cap = col('#d8d4ca'), curb = col('#d6cfbd'), green = col('#5a9a48'), stripe = col('#f2c21a');
+  for (const m of MEDIANS) {
+    const x = m.x * S, z = m.y * S, L = T + 0.02;
+    const sx = (a, b) => m.vert ? a : b;
+    if (m.kind === 'highway') {
+      // бетонный отбойник «нью-джерси»
+      B.push(x, 0.28, z, sx(0.75, L), 0.56, sx(L, 0.75), 0, concrete);
+      B.push(x, 0.72, z, sx(0.34, L), 0.4, sx(L, 0.34), 0, concrete);
+      B.push(x, 0.95, z, sx(0.4, L), 0.08, sx(L, 0.4), 0, cap);
+      if (m.k % 3 === 0) B.push(x, 0.6, z, sx(0.8, 0.12), 0.18, sx(0.12, 0.8), 0, stripe, 0.6);   // катафот
+      for (let i = -2; i <= 2; i++) addObstacle(m.x + (m.vert ? 0 : i * 13), m.y + (m.vert ? i * 13 : 0), 8);
+    } else {
+      // бордюр и газон разделительной полосы
+      B.push(x, 0.12, z, sx(1.5, L), 0.24, sx(L, 1.5), 0, curb);
+      B.push(x, 0.26, z, sx(1.2, L - 0.1), 0.08, sx(L - 0.1, 1.2), 0, green);
+      if (m.k % 2 === 1) for (const s of [-0.3, 0.3]) B.push(x + (m.vert ? 0 : s * T), 0.55, z + (m.vert ? s * T : 0), 0.7, 0.6, 0.7, 0.785, col(m.kind === 'boulevard' ? '#c96fa0' : '#3f7d34'));   // кусты / цветы
+    }
+  }
+}
+
+/* =====================================================================
+   ТОННЕЛЬ «ГОРНЫЙ» — кольцевая дорога проходит сквозь холм (запад кольца)
+   ===================================================================== */
+const TUNNELS = [];
+const TUNNEL_CEIL = 7.0;
+function hillHeight(t, tx, ty) {
+  // поперёк: вершина над дорогой, к краям склон; вдоль: у порталов скалистая стенка
+  const xc = t.b + 2, dx = tx + 0.5 - xc;
+  const half = dx < 0 ? xc - t.x0 : t.x1 + 1 - xc;
+  const kx = clamp(1 - (dx / half) * (dx / half), 0, 1);
+  const along = Math.min(ty - t.a0, t.a1 + 1 - ty);
+  const ky = clamp(0.62 + along / 10, 0, 1);
+  const n = Math.sin(tx * 1.7 + ty * 0.9) * 0.9 + Math.sin(ty * 0.37) * 1.6;
+  return Math.max(1.2, (t.H * Math.pow(kx, 0.6) + n) * ky);
+}
+function carveTunnels() {
+  TUNNELS.length = 0;
+  const t = { b: RING.a, a0: 292, a1: 340, x0: 213, x1: 231, H: 19, name: 'Тоннель «Горный»' };
+  for (let ty = t.a0; ty <= t.a1; ty++) for (let tx = t.x0; tx <= t.x1; tx++) {
+    if (!inMap(tx, ty)) continue;
+    const i = tIdx(tx, ty);
+    if (map[i] === T_ROAD || map[i] === T_WATER) continue;
+    map[i] = T_BUILD;
+    tileHeight[i] = Math.max(tileHeight[i], hillHeight(t, tx, ty));
+  }
+  TUNNELS.push(t);
+}
+// потолок тоннеля над точкой (или 0, если не в тоннеле)
+function tunnelCeil(px, py) {
+  const tx = px / TILE, ty = py / TILE;
+  for (const t of TUNNELS) if (tx >= t.b && tx < t.b + ROAD_W && ty >= t.a0 && ty < t.a1 + 1) return TUNNEL_CEIL;
+  return 0;
+}
+function tunnelAt(px, py) {
+  const tx = px / TILE, ty = py / TILE;
+  for (const t of TUNNELS) if (tx >= t.x0 - 0.5 && tx < t.x1 + 1.5 && ty >= t.a0 - 0.5 && ty < t.a1 + 1.5) return t;
+  return null;
+}
+function tunnelStatic(B) {
+  const T = TILE * S;
+  const earth = col('#5f8a42'), rock = col('#9a9286'), grassC = [col('#4f8f3e'), col('#58983f'), col('#467f36')];
+  const tileW = col('#e4e0d6'), band = col('#2a64a8'), ceil = col('#3a3a40'), lamp = col('#fff0c0'), conc = col('#b8b3a8'), dark = col('#1c1c20');
+  for (const t of TUNNELS) {
+    const x0 = t.b * T, x1 = (t.b + ROAD_W) * T, z0 = t.a0 * T, z1 = (t.a1 + 1) * T;
+    // холм: столбики по пол-клетки, сверху трава
+    for (let ty = t.a0; ty <= t.a1; ty++) for (let tx = t.x0; tx <= t.x1; tx++) for (let q = 0; q < 4; q++) {
+      const fx = tx + (q & 1) * 0.5 + 0.25, fy = ty + (q >> 1) * 0.5 + 0.25;
+      const h = hillHeight(t, fx - 0.25, fy - 0.25);
+      const road = fx >= t.b && fx < t.b + ROAD_W;
+      const yb = road ? TUNNEL_CEIL + 0.4 : 0;
+      if (h - yb < 0.6) continue;
+      const cx = fx * T, cz = fy * T;
+      B.push(cx, (yb + h - 0.5) / 2, cz, T / 2 + 0.02, h - 0.5 - yb, T / 2 + 0.02, 0, (tx + ty + q) % 7 === 0 ? rock : earth);
+      B.push(cx, h - 0.25, cz, T / 2 + 0.04, 0.5, T / 2 + 0.04, 0, grassC[(tx * 3 + ty + q) % 3]);
+    }
+    // ели на холме
+    for (let k = 0; k < 46; k++) {
+      const fx = rand(t.x0 + 0.5, t.x1 + 0.5), fy = rand(t.a0 + 1, t.a1);
+      if (fx > t.b - 0.5 && fx < t.b + ROAD_W + 0.5) continue;
+      const h = hillHeight(t, Math.floor(fx), Math.floor(fy)), x = fx * T, z = fy * T, s = rand(0.8, 1.3);
+      B.push(x, h + 0.8 * s, z, 0.35, 1.6 * s, 0.35, 0, col('#5a4030'));
+      for (let j = 0; j < 3; j++) B.push(x, h + (1.6 + j * 1.3) * s, z, (2.6 - j * 0.7) * s, 1.3 * s, (2.6 - j * 0.7) * s, j * 0.4, col(j % 2 ? '#2f5f2a' : '#285224'));
+    }
+    // стены тоннеля: кафель, синяя полоса, тротуарчик
+    for (const [wx, s] of [[x0, -1], [x1, 1]]) {
+      B.push(wx - s * 0.25, TUNNEL_CEIL / 2, (z0 + z1) / 2, 0.5, TUNNEL_CEIL, z1 - z0, 0, tileW, 0.45);   // кафель подсвечен лампами
+      B.push(wx - s * 0.52, 1.5, (z0 + z1) / 2, 0.06, 0.5, z1 - z0, 0, band, 0.3);
+      B.push(wx - s * 0.9, 0.12, (z0 + z1) / 2, 0.8, 0.24, z1 - z0, 0, conc);
+    }
+    // потолок и светильники вдоль полос
+    B.push((x0 + x1) / 2, TUNNEL_CEIL + 0.2, (z0 + z1) / 2, x1 - x0 + 0.8, 0.4, z1 - z0, 0, ceil);
+    for (let z = z0 + 1.5; z < z1 - 1; z += 2.6) for (const lx of [0.33, 0.67])
+      B.push(x0 + (x1 - x0) * lx, TUNNEL_CEIL - 0.05, z, 0.5, 0.1, 1.6, 0, lamp, 2.4);
+    // вентиляторы под потолком
+    for (let z = z0 + 18; z < z1 - 10; z += 40) for (const lx of [0.3, 0.7]) {
+      B.push(x0 + (x1 - x0) * lx, TUNNEL_CEIL - 0.7, z, 1.1, 1.1, 3.2, 0, col('#9aa0a6'));
+      B.push(x0 + (x1 - x0) * lx, TUNNEL_CEIL - 0.7, z - 1.62, 0.9, 0.9, 0.05, 0, dark);
+    }
+    // порталы: бетонная рамка с козырьком и жёлто-чёрной полосой
+    for (const [z, s] of [[z0, -1], [z1, 1]]) {
+      B.push((x0 + x1) / 2, TUNNEL_CEIL + 1.6, z + s * 0.3, x1 - x0 + 3, 3.2, 0.9, 0, conc);
+      for (const wx of [x0 - 0.9, x1 + 0.9]) B.push(wx, (TUNNEL_CEIL + 3.2) / 2, z + s * 0.3, 1.8, TUNNEL_CEIL + 3.2, 0.9, 0, conc);
+      for (let i = 0; i < 10; i++) B.push(x0 + (x1 - x0) * (i + 0.5) / 10, TUNNEL_CEIL + 0.35, z + s * 0.8, (x1 - x0) / 10, 0.4, 0.1, 0, i % 2 ? dark : col('#f2c21a'), 0.3);
+      B.push((x0 + x1) / 2, TUNNEL_CEIL + 2.2, z + s * 0.8, 9, 1.3, 0.12, 0, col('#1d6b3a'), 0.4);    // зелёное табло
+      B.push((x0 + x1) / 2, TUNNEL_CEIL + 2.2, z + s * 0.86, 7.6, 0.25, 0.05, 0, col('#f4f4f4'), 0.8);
+    }
+  }
+}
+
+/* =====================================================================
+   ЭСТАКАДА — улица Нью-Авроры поднимается над тремя перекрёстками.
+   Два уровня: машины на эстакаде (lvl 1) и под ней (lvl 0) не мешают друг другу.
+   ===================================================================== */
+const OVERPASSES = [];
+let SOLID_LVL = 0;                 // уровень того, кто сейчас двигается (для solidAt)
+function buildOverpasses() {
+  OVERPASSES.length = 0;
+  const C = CITIES[1], k = 7, b = C.y0 + k * CITY_P;
+  const vs = i => C.x0 + i * CITY_P;
+  const op = { ax: 'x', b, a0: vs(2) + ROAD_W, a1: vs(6) - 1, H: 6.8, ramp: 7.6, cross: [vs(3), vs(4), vs(5)], name: 'Эстакада «Сити»' };
+  // на перекрёстках под эстакадой остаётся только поперечная улица
+  for (const v of op.cross) for (let ty = b; ty < b + ROAD_W; ty++) for (let tx = v; tx < v + ROAD_W; tx++) hroad[tIdx(tx, ty)] = -1;
+  OVERPASSES.push(op);
+}
+function opCross(op, along) { return op.cross.some(v => along >= v && along < v + ROAD_W); }
+function opHAlong(op, along) {
+  const d = Math.min(along - op.a0, op.a1 + 1 - along);
+  const k = clamp(d / op.ramp, 0, 1);
+  return op.H * k * k * (3 - 2 * k);
+}
+function opAt(px, py) {
+  for (const op of OVERPASSES) {
+    const along = (op.ax === 'x' ? px : py) / TILE, across = (op.ax === 'x' ? py : px) / TILE;
+    if (along >= op.a0 && along < op.a1 + 1 && across >= op.b && across < op.b + ROAD_W) return op;
+  }
+  return null;
+}
+function overpassAtTile(tx, ty) { return opAt((tx + 0.5) * TILE, (ty + 0.5) * TILE); }
+function overpassH(px, py) {
+  const op = opAt(px, py);
+  return op ? opHAlong(op, (op.ax === 'x' ? px : py) / TILE) : 0;
+}
+// стены и перила для двух уровней
+function overpassSolid(x, y, lvl) {
+  for (const op of OVERPASSES) {
+    const along = (op.ax === 'x' ? x : y) / TILE, across = (op.ax === 'x' ? y : x) / TILE;
+    if (along < op.a0 || along >= op.a1 + 1) continue;
+    const h = opHAlong(op, along);
+    if (lvl === 1) {
+      if (h > 1.0 && across > op.b - 2 && across < op.b + ROAD_W + 2 && (across < op.b + 0.05 || across >= op.b + ROAD_W - 0.05)) return true;
+    } else if (across >= op.b && across < op.b + ROAD_W && h > 0.9 && !opCross(op, along)) return true;
+  }
+  return false;
+}
+// уровень объекта: заехал с конца эстакады — наверху, с поперечной улицы — внизу
+function updateLevel(e) {
+  if (!OVERPASSES.length) return;
+  const op = opAt(e.x, e.y);
+  if (!op) { e.lvl = 0; e.opIn = false; return; }
+  if (!e.opIn) {
+    const along = (op.ax === 'x' ? e.x : e.y) / TILE;
+    e.lvl = Math.min(along - op.a0, op.a1 + 1 - along) < 2.5 ? 1 : (e.lvl || 0);
+    e.opIn = true;
+  }
+}
+function overpassStatic(B) {
+  const T = TILE * S;
+  const asphalt = col('#34353a'), conc = col('#b4b0a6'), under = col('#8e8a82'), rail = col('#d8d8dc'), wall = col('#a8a398');
+  for (const op of OVERPASSES) {
+    const mid = op.b + ROAD_W / 2;
+    const P = (al, ac, y) => [al * T, y, ac * T];
+    for (let t = op.a0; t < op.a1 + 1; t += 0.5) {
+      const al = t + 0.25, h = opHAlong(op, al), pitch = Math.atan2(opHAlong(op, al + 0.3) - opHAlong(op, al - 0.3), 0.6 * T);
+      if (h < 0.05) continue;
+      const cross = opCross(op, al);
+      const p = P(al, mid, h - 0.35);
+      B.push(p[0], p[1], p[2], T * 0.52, 0.7, ROAD_W * T + 1.6, 0, asphalt, 0, 0, pitch);      // полотно
+      const g = P(al, mid, h - 1.0);
+      if (h > 2.2) B.push(g[0], g[1], g[2], T * 0.52, 0.7, ROAD_W * T + 0.6, 0, under, 0, 0, pitch);   // балки снизу
+      // насыпь на въездах — сплошная подпорная стенка; над улицами — пролёт на опорах
+      const ramp = Math.min(al - op.a0, op.a1 + 1 - al) < op.ramp;
+      if (ramp && !cross && h > 0.3) {
+        const q = P(al, mid, (h - 0.7) / 2);
+        B.push(q[0], q[1], q[2], T * 0.52, h - 0.7, ROAD_W * T + 1.4, 0, wall);
+      } else if (!cross && Math.round(t * 2) % 4 === 0) {
+        for (const s of [-1, 1]) {
+          const q = P(al, mid + s * 1.1, (h - 1.3) / 2);
+          B.push(q[0], q[1], q[2], 1.6, h - 1.3, 1.6, 0, conc);
+          const cap = P(al, mid + s * 1.1, h - 1.5);
+          B.push(cap[0], cap[1], cap[2], 2.0, 0.4, 2.6, 0, conc);
+        }
+      }
+      // бетонные отбойники по краям и разметка
+      for (const s of [-1, 1]) {
+        const r = P(al, mid + s * (ROAD_W / 2 + 0.08), h + 0.45);
+        B.push(r[0], r[1], r[2], T * 0.52, 0.9, 0.45, 0, conc, 0, 0, pitch);
+        if (h > 1.5) { const r2 = P(al, mid + s * (ROAD_W / 2 + 0.08), h + 1.15); B.push(r2[0], r2[1], r2[2], T * 0.52, 0.08, 0.08, 0, rail, 0, 0, pitch); }
+      }
+      for (const o of [-0.12, 0.12]) { const q = P(al, mid + o / T, h + 0.02); B.push(q[0], q[1], q[2], T * 0.5, 0.03, 0.12, 0, col('#e8c23a'), 0, 0, pitch); }
+      if (Math.floor(t * 2) % 3 === 0) for (const o of [-1, 1]) { const q = P(al, mid + o, h + 0.02); B.push(q[0], q[1], q[2], T * 0.45, 0.03, 0.12, 0, col('#eeeeee'), 0, 0, pitch); }
+      // фонари на эстакаде
+      if (Math.round(t * 2) % 10 === 3 && h > 2) for (const s of [-1, 1]) {
+        const q = P(al, mid + s * (ROAD_W / 2 + 0.1), h + 3.4);
+        B.push(q[0], q[1], q[2], 0.18, 6, 0.18, 0, C.lampPole);
+        const lq = P(al, mid + s * (ROAD_W / 2 - 0.3), h + 6.3);
+        B.push(lq[0], lq[1], lq[2], 0.9, 0.2, 0.9, 0, C.lampPole);
+        B.push(lq[0], lq[1] - 0.15, lq[2], 0.55, 0.1, 0.55, 0, C.bulb, 1.6);
+      }
+    }
+    // табличка габарита над каждой улицей под эстакадой
+    for (const v of op.cross) for (const s of [-1, 1]) {
+      const q = P(v + 2, mid + s * (ROAD_W / 2 + 0.2), op.H - 1.6);
+      B.push(q[0], q[1], q[2], 2.2, 0.5, 0.1, 0, col('#f2c21a'), 0.4);
+    }
+  }
+}
+
 /* ======================== game.js ======================== */
 /* ============================================================
    ПОРТ-АВРОРА 3D: НЕОНОВЫЙ БЕРЕГ — игровая логика и интерфейс
@@ -4044,17 +5177,18 @@ function estateHUD() {
 /* ===================== 1. КОНСТАНТЫ И УТИЛИТЫ ===================== */
 const TILE = 64;                                  // размер клетки карты в пикселях
 const BLOCKS = 13;                                // кварталов по каждой стороне (город 13×13)
-const ROAD_STARTS = Array.from({ length: BLOCKS + 1 }, (_, i) => 3 + i * 12);  // дороги шириной 2 клетки
-const CITY_END = ROAD_STARTS[BLOCKS] + 1;         // последняя клетка города
+const ROAD_STARTS = Array.from({ length: BLOCKS + 1 }, (_, i) => 1 + i * 12);  // дороги шириной 4 клетки (по 2 полосы)
+const CITY_END = ROAD_STARTS[BLOCKS] + 3;         // последняя клетка старого города
 const BEACH_X0 = CITY_END + 1, BEACH_X1 = CITY_END + 4;   // пляж на востоке
 const AIR_Y0 = CITY_END + 1, AIR_Y1 = CITY_END + 32;      // аэропорт на юге (две полосы)
-const MAP_SIZE = AIR_Y1 + 8;                      // вся карта (с морем по краям)
+const MAP_SIZE = 360;                             // вся карта: 4 города, река, мосты, кольцевая
+const AIR_X0 = 5;                                 // западная стена аэропорта (левее — Западный мост)
 const WORLD = TILE * MAP_SIZE;                    // размер мира в пикселях
 const FLY_MARGIN = 12000;                         // насколько далеко за карту можно улететь на самолёте
 
 // Типы клеток
 const T_WATER = 0, T_ROAD = 1, T_WALK = 2, T_BUILD = 3, T_GRASS = 4, T_PATH = 5, T_LOT = 6, T_SAND = 7, T_RUNWAY = 8;
-const T_GATE = 9, T_ESTATE = 10;                                 // огромные ворота аэропорта
+const T_GATE = 9, T_ESTATE = 10, T_BRIDGE = 12;                                 // огромные ворота аэропорта
 // Ворота аэропорта: клетки tx0..tx1 в северной стене; open — 0 (закрыты) .. 1 (открыты)
 const GATE = { x0: 30, x1: 35, open: 0 };
 
@@ -4116,8 +5250,6 @@ function rrPath(c, x, y, w, h, r) {
 /* ===================== 3. ГЕНЕРАЦИЯ ГОРОДА ===================== */
 const map = new Uint8Array(MAP_SIZE * MAP_SIZE);
 const tileHeight = new Float32Array(MAP_SIZE * MAP_SIZE);   // высота зданий по клеткам (метры)
-const roadIdx = new Int8Array(MAP_SIZE).fill(-1);     // номер дороги для строки/столбца или -1
-ROAD_STARTS.forEach((s, i) => { roadIdx[s] = i; roadIdx[s + 1] = i; });
 
 const buildings = [];
 const trees = [];
@@ -4169,6 +5301,9 @@ function blockType(bx, by) { return SPECIAL_BLOCKS[bx + ',' + by] || 'city'; }
 
 // Центр клетки квартала (lx, ly — 0..9 внутри квартала, 0 и 9 — тротуар)
 function blockPos(bx, by, lx, ly) {
+  // старые координаты внутри квартала 0..9 переводим в новые 0..7 (квартал стал меньше, дороги шире)
+  const m = v => v <= 0 ? 0 : v >= 9 ? 7 : clamp(Math.round(v * 7 / 9), 1, 6);
+  lx = m(lx); ly = m(ly);
   return { x: (5 + bx * 12 + lx + 0.5) * TILE, y: (5 + by * 12 + ly + 0.5) * TILE };
 }
 
@@ -4180,20 +5315,22 @@ function tileAtPx(x, y) { return tileAt(Math.floor(x / TILE), Math.floor(y / TIL
 // Непроходимо для игрока и машин: здания и край мира
 function solidAt(x, y) {
   if (x < 0 || y < 0 || x >= WORLD || y >= WORLD) return true;
+  if (OVERPASSES.length && overpassSolid(x, y, SOLID_LVL)) return true;   // стены эстакады (свои для каждого уровня)
   const t = tileAtPx(x, y);
+  if (railMask && railMask[Math.floor(y / TILE) * MAP_SIZE + Math.floor(x / TILE)]) return true;   // перила моста
   return t === T_BUILD || (t === T_GATE && GATE.open < 0.85) || (t === T_ESTATE && estateSolid(x, y));
 }
 // Стена вокруг аэропорта (по периметру, кроме ворот)
 function isAirWall(tx, ty) {
   if (!inAirport(tx, ty)) return false;
   if (ty === AIR_Y0) return tx < GATE.x0 || tx > GATE.x1;
-  return ty === AIR_Y1 || tx === 3 || tx === CITY_END;
+  return ty === AIR_Y1 || tx === AIR_X0 || tx === CITY_END;
 }
 // Клетки, по которым гуляют пешеходы
 function pedTileOk(t) { return t === T_WALK || t === T_GRASS || t === T_PATH || t === T_LOT || t === T_SAND; }
-function inAirport(tx, ty) { return ty >= AIR_Y0 && ty <= AIR_Y1 && tx >= 3 && tx <= CITY_END; }
+function inAirport(tx, ty) { return ty >= AIR_Y0 && ty <= AIR_Y1 && tx >= AIR_X0 && tx <= CITY_END; }
 function pedBlockedWalk(x, y) { return !pedTileOk(tileAtPx(x, y)); }
-function pedBlockedFree(x, y) { const t = tileAtPx(x, y); return t === T_BUILD || t === T_WATER; }
+function pedBlockedFree(x, y) { const t = tileAtPx(x, y); return t === T_BUILD || t === T_WATER || (OVERPASSES.length && overpassSolid(x, y, 0)); }
 function worldEdge(x, y) { return x < 0 || y < 0 || x >= WORLD || y >= WORLD; }
 
 // Пастельные фасады в стиле приморского ар-деко 80-х
@@ -4202,8 +5339,10 @@ const NEON_COLORS = ['#ff3fa4', '#22f0ff', '#b44dff', '#ff8a1f', '#39ff6a'];
 
 // Высота и стиль здания: в центре города — небоскрёбы, к окраинам — дома ниже
 function pickBuildingLook(tx, ty, tw, th) {
-  const mid = CITY_END / 2;
-  const d = Math.min(1, Math.max(Math.abs(tx + tw / 2 - mid), Math.abs(ty + th / 2 - mid)) / mid);
+  const C = CUR_CITY || CITIES[0];
+  const midX = (C.x0 + C.x1) / 2, midY = (C.y0 + C.y1) / 2, half = Math.max(C.x1 - C.x0, C.y1 - C.y0) / 2;
+  const d = Math.min(1, Math.max(Math.abs(tx + tw / 2 - midX), Math.abs(ty + th / 2 - midY)) / half);
+  if (C.kind !== 'old') return pickCityLook(C.kind, Math.pow(1 - d, 1.6), tw, th);
   const core = Math.pow(1 - d, 1.6);
   let h = rand(9, 22) * (1 + 3.2 * core);
   if (Math.random() < 0.12 + core * 0.25) h *= rand(1.5, 2.2);         // отдельные высотки
@@ -4220,8 +5359,9 @@ function pickBuildingLook(tx, ty, tw, th) {
 
 // Создать здание (координаты в клетках)
 function makeBuilding(tx, ty, tw, th, opts = {}) {
-  const roof = opts.roof || choice(ROOF_COLORS);
+  const roof = opts.roof || (CUR_CITY && CUR_CITY.kind !== 'old' ? cityRoof(CUR_CITY.kind === 'brickBlock' ? 'brick' : CUR_CITY.kind) : choice(ROOF_COLORS));
   const look = opts.h3d ? { h: opts.h3d, style: opts.style || "deco" } : pickBuildingLook(tx, ty, tw, th);
+  if (opts.style) look.style = opts.style;
   const b = {
     x: tx * TILE + 3, y: ty * TILE + 3, w: tw * TILE - 6, h: th * TILE - 6,
     roof, wall: shade(roof, -40), wall2: shade(roof, -65), edge: shade(roof, 25),
@@ -4264,52 +5404,7 @@ function splitBlock(tx, ty, tw, th, depth, gang) {
 
 function generateCity() {
   marinaSetup();
-  // 1) Клетки
-  for (let ty = 0; ty < MAP_SIZE; ty++) {
-    for (let tx = 0; tx < MAP_SIZE; tx++) {
-      let t;
-      if (inEstate(tx, ty)) t = T_ESTATE;                                              // мой особняк
-      else if (tx >= BEACH_X0 && tx <= BEACH_X1 && ty >= 3 && ty <= AIR_Y1) t = T_SAND;   // пляж на востоке
-      else if (marinaTile(tx, ty) !== null) t = T_PIER;                              // пристань «Лазурь»
-      else if (inAirport(tx, ty)) t = airportTile(tx, ty);                         // аэропорт на юге
-      else if (tx < 3 || ty < 3 || tx > CITY_END || ty > CITY_END) t = T_WATER;    // море вокруг
-      else if (roadIdx[tx] >= 0 || roadIdx[ty] >= 0) t = T_ROAD;
-      else {
-        const bx = Math.floor((tx - 5) / 12), by = Math.floor((ty - 5) / 12);
-        const lx = (tx - 5) % 12, ly = (ty - 5) % 12;
-        const edge = lx === 0 || ly === 0 || lx === 9 || ly === 9;
-        const type = blockType(bx, by);
-        if (edge) t = T_WALK;
-        else if (type === 'park') t = (lx === 4 || lx === 5 || ly === 4 || ly === 5) ? T_PATH : T_GRASS;
-        else if (type === 'lake') t = (lx >= 2 && lx <= 7 && ly >= 2 && ly <= 7) ? T_WATER : T_GRASS;
-        else if (type === 'garage') t = ly >= 5 ? T_LOT : T_BUILD;
-        else t = T_BUILD;
-      }
-      map[ty * MAP_SIZE + tx] = t;
-    }
-  }
-  // 2) Здания, деревья, фонари
-  for (let by = 0; by < BLOCKS; by++) {
-    for (let bx = 0; bx < BLOCKS; bx++) {
-      const type = blockType(bx, by);
-      const ix = 5 + bx * 12 + 1, iy = 5 + by * 12 + 1;   // внутренняя часть 8×8
-      if (type === 'city' || type === 'gang') splitBlock(ix, iy, 8, 8, 0, type === 'gang');
-      else if (type === 'hospital') makeBuilding(ix, iy, 8, 8, { roof: '#f0f0f0', h3d: 16, neon: null, label: 'БОЛЬНИЦА', labelColor: '#ff5555', icon: 'cross' });
-      else if (type === 'police') makeBuilding(ix, iy, 8, 8, { roof: '#7d93c4', h3d: 13, neon: null, label: 'ПОЛИЦИЯ', labelColor: '#9cf', icon: 'star' });
-      else if (type === 'shop') makeBuilding(ix, iy, 8, 8, { roof: '#c46a4f', h3d: 8, neon: '#39ff6a', label: 'АРСЕНАЛ', labelColor: '#33dd55', icon: 'gun' });
-      else if (type === 'garage') makeBuilding(ix, iy, 8, 4, { roof: '#9a9a78', h3d: 7, neon: '#ff8a1f', label: 'ГАРАЖ', labelColor: '#ffcc33' });
-      else if (type === 'park' || type === 'lake') {
-        for (let ly = 1; ly <= 8; ly++) for (let lx = 1; lx <= 8; lx++) {
-          const tx = 5 + bx * 12 + lx, ty = 5 + by * 12 + ly;
-          if (tileAt(tx, ty) === T_GRASS && Math.random() < 0.45) {
-            trees.push({ x: (tx + rand(0.2, 0.8)) * TILE, y: (ty + rand(0.2, 0.8)) * TILE, r: rand(16, 26), c: choice(['#2f6b2a', '#3a7a30', '#2a5e26', '#46873a']) });
-          }
-        }
-      }
-      // фонари на углах квартала
-      [[0, 0], [9, 0], [0, 9], [9, 9]].forEach(([lx, ly]) => lamps.push(blockPos(bx, by, lx, ly)));
-    }
-  }
+  generateWorld();             // world.js: все города, кольцевая, мосты, здания
   // 3) Аэропорт: терминал, диспетчерская вышка, ангары
   const A = AIRPORT;
   makeBuilding(A.term.x, A.term.y, A.term.w, A.term.h, { roof: '#e9eef2', h3d: 13, neon: '#22f0ff', label: 'АЭРОПОРТ', labelColor: '#7fe0ff', icon: 'plane' });
@@ -4317,7 +5412,7 @@ function generateCity() {
   makeBuilding(A.term2.x, A.term2.y, A.term2.w, A.term2.h, { roof: '#e9eef2', h3d: 11, neon: '#ff3fa4', icon: 'plane' });
   for (const h of A.hangars) makeBuilding(h.x, h.y, h.w, h.h, { roof: '#9aa3ad', h3d: 11, neon: null, icon: 'hangar' });
   // стена аэропорта высотой 5 м (самолёт, задевший её, разобьётся)
-  for (let ty = AIR_Y0; ty <= AIR_Y1; ty++) for (let tx = 3; tx <= CITY_END; tx++) if (isAirWall(tx, ty)) tileHeight[ty * MAP_SIZE + tx] = 5;
+  for (let ty = AIR_Y0; ty <= AIR_Y1; ty++) for (let tx = AIR_X0; tx <= CITY_END; tx++) if (isAirWall(tx, ty)) tileHeight[ty * MAP_SIZE + tx] = 5;
   // фонари вдоль перрона
   for (let tx = A.apron.x; tx <= A.apron.x + A.apron.w; tx += 6) lamps.push({ x: (tx + 0.5) * TILE, y: (A.apron.y + A.apron.h + 0.5) * TILE });
   // столбы: деревья в парках и фонари
@@ -4397,6 +5492,8 @@ const DISTRICTS = [
   ['Ржавые Доки', 'Тихие Холмы', 'Южный Залив']
 ];
 function districtAt(x, y) {
+  const wn = worldPlaceName(x, y);
+  if (wn) return wn;
   const tx = x / TILE, ty = y / TILE;
   if (tx >= BEACH_X0 - 0.5) return 'Неоновый Пляж';
   if (ty >= AIR_Y0) return 'Аэропорт «Чайка»';
@@ -4411,7 +5508,7 @@ const mini = document.createElement('canvas');
 function renderMiniMap() {
   mini.width = mini.height = MAP_SIZE * MINI_SCALE;
   const m = mini.getContext('2d');
-  const colors = { [T_WATER]: '#1f4f7a', [T_ROAD]: '#5a5a5e', [T_WALK]: '#8a8a84', [T_BUILD]: '#2a2a30', [T_GRASS]: '#3c7a34', [T_PATH]: '#a99a70', [T_LOT]: '#666', [T_SAND]: '#e8d590', [T_RUNWAY]: '#3a3a3e', [T_GATE]: '#ffcc33', [T_ESTATE]: '#4fa040', [T_PIER]: '#a0784a' };
+  const colors = { [T_WATER]: '#1f4f7a', [T_ROAD]: '#5a5a5e', [T_WALK]: '#8a8a84', [T_BUILD]: '#2a2a30', [T_GRASS]: '#3c7a34', [T_PATH]: '#a99a70', [T_LOT]: '#666', [T_SAND]: '#e8d590', [T_RUNWAY]: '#3a3a3e', [T_GATE]: '#ffcc33', [T_ESTATE]: '#4fa040', [T_PIER]: '#a0784a', [T_BRIDGE]: '#b8b8c0' };
   for (let ty = 0; ty < MAP_SIZE; ty++) for (let tx = 0; tx < MAP_SIZE; tx++) {
     m.fillStyle = colors[tileAt(tx, ty)];
     m.fillRect(tx * MINI_SCALE, ty * MINI_SCALE, MINI_SCALE, MINI_SCALE);
@@ -4773,18 +5870,8 @@ function makeCar(type, x, y, angle, driver) {
 function findRoadSpot(cx, cy, minD, maxD, tries = 30) {
   for (let i = 0; i < tries; i++) {
     const a = rand(0, Math.PI * 2), d = rand(minD, maxD);
-    const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
-    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
-    if (tx < 3 || ty < 3 || tx > CITY_END || ty > CITY_END) continue;
-    const rx = roadIdx[tx], ry = roadIdx[ty];
-    if (rx >= 0 && ry < 0) {
-      const first = tx === ROAD_STARTS[rx];
-      return { x: (ROAD_STARTS[rx] + (first ? 0.5 : 1.5)) * TILE, y: (ty + 0.5) * TILE, dir: first ? 1 : 3 };
-    }
-    if (ry >= 0 && rx < 0) {
-      const first = ty === ROAD_STARTS[ry];
-      return { x: (tx + 0.5) * TILE, y: (ROAD_STARTS[ry] + (first ? 0.5 : 1.5)) * TILE, dir: first ? 2 : 0 };
-    }
+    const s = roadSpotAt(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
+    if (s && !bridgeAt(s.x, s.y) && !opAt(s.x, s.y)) return s;
   }
   return null;
 }
@@ -4861,7 +5948,12 @@ function pushOutOfCar(e, c, r) {
 }
 
 // Физическое движение машины (для игрока, полиции в погоне, брошенных машин)
+// движение с учётом уровня (на эстакаде или под ней)
 function physicsMove(c, dt) {
+  SOLID_LVL = c.lvl || 0;
+  try { return physicsMove0(c, dt); } finally { SOLID_LVL = 0; }
+}
+function physicsMove0(c, dt) {
   const vx = Math.cos(c.angle) * c.speed * dt, vy = Math.sin(c.angle) * c.speed * dt;
   if (!carBlocked(c, c.x + vx, c.y + vy, c.angle)) { c.x += vx; c.y += vy; return false; }
   const impact = Math.abs(c.speed);
@@ -4897,7 +5989,7 @@ function carCollisions() {
     if (a.sinking || a.alt > 2) continue;
     for (let j = i + 1; j < cars.length; j++) {
       const b = cars[j];
-      if (b.sinking || b.alt > 2) continue;
+      if (b.sinking || b.alt > 2 || (a.lvl || 0) !== (b.lvl || 0)) continue;
       if (Math.abs(a.x - b.x) > 100 || Math.abs(a.y - b.y) > 100) continue;
       const ca = carCircles(a), cb = carCircles(b);
       let hit = null;
@@ -4940,7 +6032,7 @@ function carPedCollisions() {
     if (c.sinking) continue;
     const sp = Math.abs(c.speed);
     for (const p of peds) {
-      if (p.dead || Math.abs(p.x - c.x) > 70 || Math.abs(p.y - c.y) > 70) continue;
+      if (p.dead || Math.abs(p.x - c.x) > 70 || Math.abs(p.y - c.y) > 70 || (p.lvl || 0) !== (c.lvl || 0)) continue;
       if (!pointInCar(c, p.x, p.y, 9)) continue;
       if (sp > 70 && !c.dead) {
         const owner = c.driver === 'player' ? 'player' : 'car';
@@ -4950,7 +6042,7 @@ function carPedCollisions() {
       pushOutOfCar(p, c, 9);
     }
     // игрок пешком
-    if (!player.inCar && !player.dead && !player.jetpack && Math.abs(player.x - c.x) < 70 && Math.abs(player.y - c.y) < 70) {
+    if (!player.inCar && !player.dead && !player.jetpack && Math.abs(player.x - c.x) < 70 && Math.abs(player.y - c.y) < 70 && (player.lvl || 0) === (c.lvl || 0)) {
       if (pointInCar(c, player.x, player.y, 9)) {
         if (sp > 90 && !c.dead) { hurtPlayer(sp * 0.1); spawnBlood(player.x, player.y, 6); }
         pushOutOfCar(player, c, 9);
@@ -5000,7 +6092,11 @@ function hurtPed(p, dmg, owner, fx, fy) {
   if (p.hp <= 0) { killPed(p, owner); return; }
   // реакция на удар
   if (p.kind === 'civ') {
-    if (p.aggressive && owner === 'player' && !player.inCar) { p.state = 'fight'; p.timer = 10; }
+    // многие дают сдачи, если их ударить (особенно мужчины)
+    if (owner === 'player' && !player.inCar && p.hp > 15 && (p.aggressive || (!p.female && Math.random() < 0.7) || Math.random() < 0.25)) {
+      p.aggressive = true; p.state = 'fight'; p.timer = 12; p.punchCd = Math.min(p.punchCd, 0.35);
+      if (Math.random() < 0.5) showMessage(choice(['«Ты чего творишь?!»', '«Ну всё, держись!»', '«Сейчас получишь!»', '«Эй! Получай!»']), 1.6, '#ffb080');
+    }
     else flee(p, fx, fy);
   } else if (p.kind === 'gang' && owner === 'player') {
     makeGangHostile(p.x, p.y);
@@ -5076,6 +6172,7 @@ function explodeCar(c) {
 
 // Взрыв: урон всем вокруг, частицы, звук, тряска камеры
 function explode(x, y, radius, dmg, owner) {
+  if (owner === 'player' && typeof netExplosion === 'function') netExplosion(x, y, radius, dmg);
   for (let i = 0; i < 26; i++) {
     const a = rand(0, Math.PI * 2), s = rand(40, 260);
     addParticle({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.4, 0.9), max: 0.9, size: rand(10, 20), grow: -8, color: choice(['255,140,20', '255,210,60', '255,80,10']), type: 'fire' });
@@ -5165,6 +6262,7 @@ function meleeAttack(src, angle, w) {
       break;
     }
   }
+  if (!hit && src === player && typeof netMelee === 'function') hit = netMelee(src, angle, w);
   if (!hit) {
     // удар по машине
     const hx = src.x + Math.cos(angle) * w.range, hy = src.y + Math.sin(angle) * w.range;
@@ -5244,6 +6342,7 @@ function updateBullets(dt) {
           break;
         }
       }
+      if (typeof netBulletHit === 'function' && netBulletHit(b)) { remove = true; break; }
       if (remove) break;
       // игрок
       if (b.owner !== 'player' && !player.inCar && !player.dead && Math.abs(player.x - b.x) < 11 && Math.abs(player.y - b.y) < 11) {
@@ -5311,13 +6410,13 @@ function driveCar(c, dt) {
   // руль поворачивается плавно, а на скорости — меньше (машину не дёргает)
   const steerIn = (right ? 1 : 0) - (left ? 1 : 0);
   c.steerIn = c.steerIn || 0;
-  const rate = steerIn ? 4.5 : 7;
+  const rate = steerIn ? 3.0 : 6;          // руль крутится ещё плавнее
   c.steerIn += clamp(steerIn - c.steerIn, -rate * dt, rate * dt);
   const steer = Math.abs(c.steerIn) < 0.02 ? 0 : c.steerIn;
   if (steer) {
     const v = Math.abs(c.speed);
     const factor = clamp(c.speed / 120, -1, 1) * (handbrake ? 1 : 0.62 + 0.38 * Math.min(1, 150 / Math.max(150, v)));
-    const na = c.angle + steer * T.turn * 0.85 * factor * dt * (handbrake ? 1.6 : 1);
+    const na = c.angle + steer * T.turn * 0.68 * factor * dt * (handbrake ? 1.6 : 1);
     if (!carBlocked(c, c.x, c.y, na)) c.angle = na;
   }
   // с сиреной машины впереди уступают дорогу
@@ -5453,8 +6552,8 @@ function obstacleAhead(c) {
     return Math.abs(ly) < c.T.wid / 2 + hw + 4;
   };
   for (const o of cars) {
-    if (o === c || o.sinking || o.alt > 2 || Math.abs(o.x - c.x) > 250 || Math.abs(o.y - c.y) > 250) continue;
-    if (test(o, o.T.wid / 2)) return true;
+    if (o === c || o.sinking || o.alt > 2 || Math.abs(o.x - c.x) > 250 || Math.abs(o.y - c.y) > 250 || (o.lvl || 0) !== (c.lvl || 0)) continue;
+    if (test(o, o.T.wid / 2)) { c.ahead = o; return true; }
   }
   if (!player.dead && !player.inCar && !player.jetpack && test(player, 8)) return true;
   for (const p of peds) {
@@ -5464,25 +6563,22 @@ function obstacleAhead(c) {
   return false;
 }
 
-// Выбор поворота на перекрёстке
-function planTurn(c, rix, riy) {
-  const last = ROAD_STARTS.length - 1;
-  const can = d => (d === 0 && rix < last) || (d === 2 && rix > 0) || (d === 1 && riy < last) || (d === 3 && riy > 0);
+// Выбор поворота на перекрёстке (vs, hs — начала вертикальной и горизонтальной дорог)
+function planTurn(c, vs, hs) {
+  const can = d => d === 0 ? hRoadAt(vs + ROAD_W, hs + 1) === hs : d === 2 ? hRoadAt(vs - 1, hs + 1) === hs
+    : d === 1 ? vRoadAt(vs + 1, hs + ROAD_W) === vs : vRoadAt(vs + 1, hs - 1) === vs;
   const straight = c.dir, right = (c.dir + 1) % 4, left = (c.dir + 3) % 4;
   const opts = [];
-  if (can(straight)) opts.push(straight, straight);
+  if (can(straight)) opts.push(straight, straight, straight);
   if (can(right)) opts.push(right);
   if (can(left)) opts.push(left);
-  if (!opts.length) { c.turn = null; return; }
+  if (!opts.length) { c.turn = null; c.dir = (c.dir + 2) % 4; c.lane = 0; return; }   // тупик — разворот
   const nd = choice(opts);
   if (nd === c.dir) { c.turn = null; return; }
-  const sx = ROAD_STARTS[rix], sy = ROAD_STARTS[riy];
-  let at;
-  if (nd === 1) at = (sx + 0.5) * TILE;
-  else if (nd === 3) at = (sx + 1.5) * TILE;
-  else if (nd === 0) at = (sy + 1.5) * TILE;
-  else at = (sy + 0.5) * TILE;
-  c.turn = { dir: nd, at };
+  // направо — в правую полосу, налево — в левую
+  const lane = nd === right ? 0 : 1;
+  const at = laneCoord(nd, nd === 1 || nd === 3 ? vs : hs, lane);
+  c.turn = { dir: nd, at, lane };
 }
 
 // Водитель бросает машину (например, если её вытолкнуло с дороги)
@@ -5502,35 +6598,43 @@ function updateAICar(c, dt) {
   if (c.ignoreT > 0) c.ignoreT -= dt;
   let target = T.cruise * (c.panic > 0 ? 1.7 : 1);
   if (c.turn) target = Math.min(target, 110);
+  // светофор: на красный тормозим плавно до стоп-линии (паникующие и скорая с сиреной — едут)
+  const red = c.panic > 0 || c.sirenOn ? null : redLightAhead(c);
+  if (red !== null) target = Math.min(target, red < 4 ? 0 : Math.sqrt(red) * 18);
+  c.queued = red !== null && red < 60;
+  c.ahead = null;
   if (c.ignoreT <= 0 && obstacleAhead(c)) {
     target = 0;
-    c.blockedT += dt;
+    // стоим в очереди на светофоре — это не «застряли»
+    c.queued = (red !== null && red < 60) || !!(c.ahead && c.ahead.queued && c.ahead.speed < 30);
+    if (!c.queued) c.blockedT += dt;
     if (c.blockedT > 5) { c.ignoreT = 1.5; c.blockedT = 0; }
   } else c.blockedT = Math.max(0, c.blockedT - dt);
   if (c.speed < target) c.speed = Math.min(target, c.speed + T.accel * 0.7 * dt);
   else c.speed = Math.max(target, c.speed - 500 * dt);
 
-  c.angle += angDiff(c.angle, c.dir * Math.PI / 2) * Math.min(1, 10 * dt);
   c.x += dv.x * c.speed * dt;
   c.y += dv.y * c.speed * dt;
+  if (c.yieldT > 0) c.yieldT -= dt;
 
-  // держимся своей полосы
-  if (c.dir === 0 || c.dir === 2) {
-    const ri = roadIdx[Math.floor(c.y / TILE)];
-    if (ri < 0) { abandonCar(c); return; }
-    c.y = lerp(c.y, (ROAD_STARTS[ri] + (c.dir === 0 ? 1.5 : 0.5)) * TILE, Math.min(1, 4 * dt));
-  } else {
-    const ri = roadIdx[Math.floor(c.x / TILE)];
-    if (ri < 0) { abandonCar(c); return; }
-    c.x = lerp(c.x, (ROAD_STARTS[ri] + (c.dir === 1 ? 0.5 : 1.5)) * TILE, Math.min(1, 4 * dt));
-  }
+  // держимся своей полосы (смена полосы — плавно, с поворотом кузова)
+  const ctx = Math.floor(c.x / TILE), cty = Math.floor(c.y / TILE);
+  const horiz = c.dir === 0 || c.dir === 2;
+  let rs = horiz ? hRoadAt(ctx, cty) : vRoadAt(ctx, cty);
+  if (rs < 0 && c.lvl === 1) { const op = opAt(c.x, c.y); if (op) rs = op.b; }   // на эстакаде над перекрёстком
+  if (rs < 0) { abandonCar(c); return; }
+  const want = laneCoord(c.dir, rs, c.lane || 0), cur = horiz ? c.y : c.x, delta = want - cur;
+  const kL = Math.min(1, (Math.abs(delta) > 20 ? 1.6 : 4) * dt);
+  if (horiz) c.y += delta * kL; else c.x += delta * kL;
+  const sgn = c.dir === 0 || c.dir === 3 ? 1 : -1;
+  const tilt = clamp(delta * 0.005, -0.28, 0.28) * sgn * Math.min(1, c.speed / 80);
+  c.angle += angDiff(c.angle, c.dir * Math.PI / 2 + tilt) * Math.min(1, 8 * dt);
 
   // перекрёстки
-  const tx = Math.floor(c.x / TILE), ty = Math.floor(c.y / TILE);
-  const rix = roadIdx[tx], riy = roadIdx[ty];
-  if (rix >= 0 && riy >= 0) {
-    const key = rix * 32 + riy;
-    if (c.lastInter !== key) { c.lastInter = key; planTurn(c, rix, riy); }
+  const vs = vRoadAt(ctx, cty), hs = hRoadAt(ctx, cty);
+  if (vs >= 0 && hs >= 0) {
+    const key = vs * 1000 + hs;
+    if (c.lastInter !== key) { c.lastInter = key; planTurn(c, vs, hs); }
   }
   if (c.turn) {
     const t = c.turn;
@@ -5542,6 +6646,7 @@ function updateAICar(c, dt) {
     if (passed) {
       if (c.dir === 0 || c.dir === 2) c.x = t.at; else c.y = t.at;
       c.dir = t.dir;
+      c.lane = t.lane;
       c.turn = null;
     }
   }
@@ -5606,6 +6711,7 @@ function updateChaseCar(c, dt) {
 
 function updateCars(dt) {
   for (const c of cars) {
+    if (c !== player.inCar) updateLevel(c);
     // в воде машина тонет
     if (!c.T.boat && !c.sinking && c.alt < 0.3 && c.vs <= 0 && tileAtPx(c.x, c.y) === T_WATER) {
       c.sinking = 0.001;
@@ -5692,8 +6798,10 @@ function updatePed(p, dt) {
   if (p.dead) { p.deadTimer -= dt; return; }
   p.idle = (p.idle || 0) + dt;
   // сбитый с ног (например, выкинутый из машины) лежит, потом встаёт
+  if (p.state === 'dragged') { p.speedNow = 0; return; }   // его вытаскивают из машины (см. updateJack)
   if (p.state === 'knocked') {
     p.speedNow = 0;
+    if (p.throwT > 0) p.throwT -= dt;
     p.timer -= dt;
     if (p.timer <= 0) {
       if (p.aggressive && p.kind === 'civ') { p.state = 'fight'; p.timer = 8; }
@@ -5798,6 +6906,13 @@ function updatePed(p, dt) {
 
 /* ===================== 15. ИГРОК ===================== */
 function updatePlayer(dt) {
+  const me = player.inCar || player;
+  updateLevel(me);
+  if (player.inCar) { player.lvl = me.lvl; player.opIn = me.opIn; }
+  SOLID_LVL = me.lvl || 0;
+  try { updatePlayer0(dt); } finally { SOLID_LVL = 0; }
+}
+function updatePlayer0(dt) {
   const p = player;
   if (p.hurtFlash > 0) p.hurtFlash -= dt;
   if (p.dead) {
@@ -5885,7 +7000,7 @@ function enterExit() {
     if (Math.abs(best.speed) > 260) { showMessage('Машина едет слишком быстро!', 1.2, '#f66'); return; }
     const withDriver = best.driver === 'ai' || best.driver === 'cop';
     p.jack = { car: best, t: 0, driver: withDriver, punched: 0, out: false,
-      T: withDriver ? [0.45, 0.8, 1.9, 2.3, 2.75] : [0.4, 0.7, 0.7, 0.7, 1.1] };
+      T: withDriver ? [0.5, 1.0, 2.6, 3.9, 4.25, 4.85] : [0.4, 0.8, 0.8, 0.8, 0.85, 1.4] };
     best.jacked = true;
     if (withDriver) best.panic = 0;
     return;
@@ -5899,66 +7014,127 @@ function driverDoor(c, extra = 12) {
   return { x: c.x + fx * c.T.len * 0.05 + fy * (c.T.wid / 2 + extra), y: c.y + fy * c.T.len * 0.05 - fx * (c.T.wid / 2 + extra) };
 }
 
-// Сцена угона по времени: 0 — подходим к двери, 1 — открываем, 2 — бьём водителя,
-// 3 — выкидываем его на асфальт, 4 — садимся и закрываем дверь
+// Сцена угона по времени:
+// T0 — подошли к двери, T1 — дверь открыта, T2 — закончили бить, T3 — вытащили и швырнули,
+// T4 — вернулись к двери, T5 — сели и закрыли дверь
 function updateJack(dt) {
   const p = player, j = p.jack, c = j.car, T = j.T;
-  if (c.dead || c.sinking || p.dead || c.alt > 2) { p.jack = null; c.jacked = false; return; }
+  if (c.dead || c.sinking || p.dead || c.alt > 2) { endJackDrag(j); p.jack = null; c.jacked = false; return; }
   j.t += dt;
   c.speed *= Math.pow(0.01, dt);                  // машина останавливается
   if (Math.abs(c.speed) > 2) physicsMove(c, dt);
-  const door = driverDoor(c, j.t < T[0] ? 14 : 10);
-  const faceCar = c.angle + Math.PI / 2;          // лицом к двери
-  if (j.t < T[0]) {
+  const a = c.angle, fx = Math.cos(a), fy = Math.sin(a);
+  const lx = fy, ly = -fx;                        // «влево» от машины — сторона водителя
+  const faceCar = a + Math.PI / 2;                // лицом к двери
+  const doorFar = driverDoor(c, 14), doorIn = driverDoor(c, 3);
+  const outPt = { x: doorFar.x + lx * 16 - fx * 8, y: doorFar.y + ly * 16 - fy * 8 };
+  j.lean = 0; j.grab = false;
+  // камера сама уходит чуть вбок — видно и героя, и водителя в салоне
+  cam.yaw += angDiff(cam.yaw, faceCar - 0.95) * Math.min(1, 2.2 * dt);
+  cam.pitch += (0.32 - cam.pitch) * Math.min(1, 2 * dt);
+  cam.lastLook = time;
+
+  if (j.t < T[0]) {                               // подходим к двери
     const k = Math.min(1, 9 * dt);
-    p.x = lerp(p.x, door.x, k); p.y = lerp(p.y, door.y, k);
+    p.x = lerp(p.x, doorFar.x, k); p.y = lerp(p.y, doorFar.y, k);
     p.angle += angDiff(p.angle, faceCar) * k;
     p.moving = true; p.anim += dt * 10;
-  } else {
-    p.x = door.x; p.y = door.y; p.angle = faceCar; p.moving = false;
-  }
-  // дверь
-  if (j.t >= T[0] && j.t < T[1]) { if (!j.opened) { j.opened = true; Sound.door(); } c.doorOpen = (j.t - T[0]) / (T[1] - T[0]); }
-  else if (j.t >= T[1]) c.doorOpen = 1;
-  // удары по водителю
-  if (j.driver && j.t >= T[1] && j.t < T[2]) {
-    if (j.t - T[1] > 0.1 + j.punched * 0.36 && j.punched < 3) {
+  } else if (j.t < T[1]) {                        // тянем ручку, дверь открывается
+    p.x = doorFar.x; p.y = doorFar.y; p.angle = faceCar; p.moving = false;
+    if (!j.opened) { j.opened = true; Sound.door(); }
+    c.doorOpen = (j.t - T[0]) / (T[1] - T[0]);
+    j.grab = true;
+  } else if (j.driver && j.t < T[2]) {            // наклоняемся в салон и бьём
+    c.doorOpen = 1;
+    const k = clamp((j.t - T[1]) / 0.25, 0, 1);
+    p.x = lerp(doorFar.x, doorIn.x, k); p.y = lerp(doorFar.y, doorIn.y, k); p.angle = faceCar; p.moving = false;
+    j.lean = 0.38 * k;
+    const n = Math.floor((j.t - T[1] - 0.2) / 0.34);
+    if (n >= 0 && n > j.punched - 1 && j.punched < 4) {
       j.punched++;
-      p.punchT = 0.22;
-      c.driverHit = 0.3;
+      p.punchT = 0.2;
+      c.driverHit = 0.35;
       Sound.punch();
-      spawnBlood(c.x, c.y, 3);
-      cam.shake += 2;
+      spawnBlood(c.x + lx * 4, c.y + ly * 4, 2);
+      cam.shake += 1.5;
+    }
+  } else if (j.driver && j.t < T[3]) {            // хватаем за ворот и вытаскиваем
+    c.doorOpen = 1;
+    if (!j.ex) startJackDrag(j, c);
+    const k = (j.t - T[2]) / (T[3] - T[2]), e = k * k * (3 - 2 * k);
+    const ex = j.ex;
+    const seat = { x: c.x + lx * 5 + fx * 2, y: c.y + ly * 5 + fy * 2 };
+    // водитель: сначала выдёргивается с сиденья к двери, потом его волокут спиной вперёд
+    const k1 = clamp(k / 0.35, 0, 1), k2 = clamp((k - 0.35) / 0.65, 0, 1);
+    const atDoor = { x: doorIn.x - lx * 2, y: doorIn.y - ly * 2 };
+    if (k < 0.35) { ex.x = lerp(seat.x, atDoor.x, k1); ex.y = lerp(seat.y, atDoor.y, k1); }
+    else { ex.x = lerp(atDoor.x, outPt.x + fx * 6, k2); ex.y = lerp(atDoor.y, outPt.y + fy * 6, k2); }
+    ex.angle = faceCar;                           // смотрит на героя, ноги волочатся
+    ex.dSit = 1 - k1;                             // ещё сидит — потом выпрямляется
+    ex.dY3 = -0.05 * (1 - k1) + Math.sin(k2 * Math.PI) * 0.05;
+    ex.dLean = -0.15 - 0.35 * Math.sin(k2 * Math.PI);    // откинулся назад, его тянут
+    ex.dMove = k > 0.3;
+    // герой пятится назад, держа водителя
+    const pk = clamp((k - 0.1) / 0.9, 0, 1);
+    const back = { x: outPt.x + lx * 20, y: outPt.y + ly * 20 };
+    p.x = lerp(doorIn.x, back.x, pk * pk * (3 - 2 * pk)); p.y = lerp(doorIn.y, back.y, pk * pk * (3 - 2 * pk));
+    p.angle = faceCar; p.moving = pk > 0 && pk < 1; p.anim -= dt * 7;   // шаги назад
+    j.grab = true; j.lean = 0.12 - 0.1 * e;
+    if (k1 > 0 && k1 < 1 && !j.yank) { j.yank = true; Sound.punch(0.8); cam.shake += 1.2; }
+  } else {
+    if (j.driver && !j.thrown) throwJackDriver(j, c, lx, ly);
+    const t0 = j.driver ? T[3] : T[1];
+    // возвращаемся к двери и садимся
+    const k = clamp((j.t - t0) / Math.max(0.01, T[4] - t0), 0, 1);
+    if (k < 1) {
+      p.x = lerp(p.x, doorFar.x, Math.min(1, 10 * dt)); p.y = lerp(p.y, doorFar.y, Math.min(1, 10 * dt));
+      p.angle += angDiff(p.angle, faceCar) * Math.min(1, 10 * dt);
+      p.moving = distXY(p.x, p.y, doorFar.x, doorFar.y) > 4; if (p.moving) p.anim += dt * 10;
+      c.doorOpen = 1;
+    } else {
+      p.x = doorFar.x; p.y = doorFar.y; p.angle = faceCar; p.moving = false;
+      const s = clamp((j.t - T[4]) / (T[5] - T[4]), 0, 1);
+      p.sitIn = s;
+      c.doorOpen = s > 0.6 ? Math.max(0, 1 - (s - 0.6) / 0.4) : 1;
     }
   }
-  // выкидываем водителя
-  if (j.driver && j.t >= T[2] && !j.out) {
-    j.out = true;
-    const a = c.angle, fx = Math.cos(a), fy = Math.sin(a);
-    let pos = { x: door.x + fy * 26 - fx * 18, y: door.y - fx * 26 - fy * 18 };
-    if (solidAt(pos.x, pos.y)) pos = { x: door.x - fx * 20, y: door.y - fy * 20 };
-    const ex = makePed(c.driver === 'cop' ? 'cop' : 'civ', pos.x, pos.y);
-    if (c.driverLook) { ex.color = c.driverLook.body; ex.skin = c.driverLook.skin; ex.hair = c.driverLook.hair; }
-    ex.state = 'knocked';
-    ex.timer = 1.8;
-    ex.angle = faceCar;
-    ex.hp -= 10;
-    peds.push(ex);
-    Sound.punch(1.2);
-    c.driver = null;
-    if (c.type === 'police') crime(0.5, 1); else crime(0.15, 0);
-  }
-  // садимся
-  if (j.t >= T[3]) {
-    const k = (j.t - T[3]) / (T[4] - T[3]);
-    p.sitIn = k;
-    if (k > 0.6) c.doorOpen = Math.max(0, 1 - (k - 0.6) / 0.4);
-  }
-  if (j.t >= T[4]) {
+  if (j.t >= T[5]) {
     p.jack = null; p.sitIn = 0;
     c.jacked = false; c.doorOpen = 0;
     boardCar(c);
   }
+}
+// водитель становится отдельным человеком, которого тащат
+function startJackDrag(j, c) {
+  const ex = makePed(c.driver === 'cop' ? 'cop' : 'civ', c.x, c.y);
+  if (c.driverLook) { ex.color = c.driverLook.body; ex.skin = c.driverLook.skin; ex.hair = c.driverLook.hair; }
+  ex.state = 'dragged';
+  ex.lvl = c.lvl; ex.opIn = c.opIn;
+  ex.copDriver = c.driver === 'cop';
+  ex.hp -= 10;
+  peds.push(ex);
+  j.ex = ex;
+  c.driver = null;
+  if (c.type === 'police') crime(0.5, 1); else crime(0.15, 0);
+}
+// финальный толчок: водитель падает на асфальт
+function throwJackDriver(j, c, lx, ly) {
+  j.thrown = true;
+  const ex = j.ex;
+  if (!ex) return;
+  ex.tfx = ex.x; ex.tfy = ex.y;
+  let fx = ex.x + lx * 14, fy = ex.y + ly * 14;
+  if (solidAt(fx, fy)) { fx = ex.x; fy = ex.y; }
+  ex.x = fx; ex.y = fy;
+  ex.state = 'knocked';
+  ex.throwT = 0.45; ex.throwMax = 0.45;
+  ex.timer = 2.6;
+  player.punchT = 0.3;
+  Sound.punch(1.2);
+  cam.shake += 2;
+}
+function endJackDrag(j) {
+  if (j && j.ex && j.ex.state === 'dragged') { j.ex.state = 'knocked'; j.ex.timer = 1.5; }
 }
 
 function boardCar(best) {
@@ -6087,11 +7263,17 @@ function manageSpawns(dt) {
   refillPlanes(false);
 
   const night = darkness() > 0.4;
-  // мирные жители
+  // мирные жители: считаем только тех, кто рядом, и подселяем ближе — но вне кадра (за спиной камеры)
+  peds = peds.filter(p => p.kind !== 'civ' || p.mission || p.state === 'fight' || distXY(p.x, p.y, px, py) < 1500);
   const civ = peds.filter(p => p.kind === 'civ' && !p.dead).length;
-  if (civ < (night ? 22 : 38)) {
-    const s = findWalkSpot(px, py, ringMin, ringMax);
-    if (s) peds.push(makePed('civ', s.x, s.y));
+  const want = (night ? 40 : 70) * (cityAt(px / TILE, py / TILE) ? 1 : 0.4);
+  for (let k = 0; k < 3 && civ + k < want; k++) {
+    const s = findWalkSpot(px, py, 380, 1250, undefined, 40);
+    if (!s) break;
+    const dx = s.x - px, dy = s.y - py, d = Math.hypot(dx, dy);
+    const front = (dx * Math.cos(cam.yaw) + dy * Math.sin(cam.yaw)) / d;
+    if (d < viewR + 60 && front > -0.2) continue;   // в кадре — не появляемся из воздуха
+    peds.push(makePed('civ', s.x, s.y));
   }
   // трафик
   const traffic = cars.filter(c => c.driver === 'ai').length;
@@ -6102,6 +7284,7 @@ function manageSpawns(dt) {
       const type = Math.random() < 0.08 ? 'police' : Math.random() < 0.05 ? 'ambulance' : choice(TRAFFIC_TYPES);
       const c = makeCar(type, s.x, s.y, s.dir * Math.PI / 2, 'ai');
       c.dir = s.dir;
+      c.lane = s.lane;
       c.speed = c.T.cruise;
       cars.push(c);
     }
@@ -6250,7 +7433,7 @@ const MISSIONS = [
     desc: 'Пройди все чекпоинты НА МАШИНЕ, пока не вышло время!',
     start(d, m) {
       // маршрут по перекрёсткам
-      let ix = clamp(Math.round((player.x / TILE - 4) / 12), 0, 6), iy = clamp(Math.round((player.y / TILE - 4) / 12), 0, 6);
+      let ix = clamp(Math.round((player.x / TILE - 3) / 12), 0, 13), iy = clamp(Math.round((player.y / TILE - 3) / 12), 0, 13);
       d.cps = [];
       let prev = null, total = 0, last = { x: player.x, y: player.y };
       for (let i = 0; i < 8; i++) {
@@ -6263,7 +7446,7 @@ const MISSIONS = [
           prev = [ix, iy];
           ix += dx; iy += dy;
         }
-        const cp = { x: (ROAD_STARTS[ix] + 1) * TILE, y: (ROAD_STARTS[iy] + 1) * TILE };
+        const cp = { x: (ROAD_STARTS[ix] + 2) * TILE, y: (ROAD_STARTS[iy] + 2) * TILE };
         total += dist(cp, last);
         last = cp;
         d.cps.push(cp);
@@ -6482,6 +7665,15 @@ function hornScare(c) {
       if (Math.random() < 0.6) flee(p, c.x, c.y); else { p.pause = 1.2; }
     }
   }
+  // машины впереди уступают дорогу: перестраиваются в соседнюю полосу
+  for (const o of cars) {
+    if (o === c || o.driver !== 'ai' || o.dead || o.chase || o.T.fly || o.T.boat || o.turn || o.yieldT > 0) continue;
+    const dx = o.x - c.x, dy = o.y - c.y, ahead = dx * fx + dy * fy, side = -dx * fy + dy * fx;
+    if (ahead > 20 && ahead < 560 && Math.abs(side) < 40 && Math.abs(angDiff(o.angle, c.angle)) < 0.8) {
+      o.lane = 1 - (o.lane || 0);
+      o.yieldT = 3.5;
+    }
+  }
 }
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouse.down = false; });
 
@@ -6506,7 +7698,7 @@ window.addEventListener('mouseup', e => {
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 // Esc снимает захват курсора — ставим игру на паузу
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement !== canvas && started && !paused) togglePause();
+  if (document.pointerLockElement !== canvas && started && !paused && !BigMap.open) togglePause();
 });
 let wheelCd = 0;
 canvas.addEventListener('wheel', e => {
@@ -6583,7 +7775,8 @@ function updateCamera(dt) {
   if (fly) dist3 = c.T.len * S * 1.6 + 6 + Math.abs(c.speed) * S * 0.05;
   let headY = c ? (fly ? c.alt + c.T.gear + 1.5 : 1.9) : 1.65;
   if (c && c.T.boat) { dist3 = Math.min(80, 7 + c.T.len * S * 0.8) + Math.abs(c.speed) * S * 0.05; headY = c.T.camH; }
-  if (!c) headY += (typeof R !== 'undefined' ? R.playerAlt : 0);
+  if (!c) headY += (typeof R !== "undefined" ? R.playerAlt : 0);
+  if (!fly && !(c && c.T.boat)) headY += groundH(tg.x, tg.y, tg.lvl);   // на мосту камера поднимается вместе с дорогой
   // плавное следование за целью
   const k = 1 - Math.exp(-14 * dt);
   cam.tx = lerp(cam.tx, tg.x * S, k);
@@ -6610,6 +7803,9 @@ function updateCamera(dt) {
   const shx = rand(-1, 1) * cam.shake * 0.02, shy = rand(-1, 1) * cam.shake * 0.02;
   cam.eye = [ox - fx * d * hd + shx, Math.max(0.5, cam.ty + d * vd + shy), oz - fz * d * hd];
   cam.look = [ox + fx * 3, cam.ty + 0.3 - Math.min(0, cam.pitch) * 2, oz + fz * 3];
+  // в тоннеле камера не поднимается выше потолка
+  const tc = tunnelCeil(cam.eye[0] / S, cam.eye[2] / S) || tunnelCeil(tg.x, tg.y);
+  if (tc) cam.eye[1] = Math.min(cam.eye[1], tc - 0.8);
   cam.shake = Math.min(30, cam.shake) * Math.exp(-6 * dt);
 }
 
@@ -6617,6 +7813,8 @@ function updateCamera(dt) {
 function update(dt) {
   time += dt;
   gameMinutes += dt;
+  updateGps(dt);
+  if (typeof netTick === 'function') netTick(dt);
   updatePlayer(dt);
   updateCars(dt);
   updateGate(dt);
@@ -6651,9 +7849,17 @@ function update(dt) {
   // название района
   const dname = districtAt(player.x, player.y);
   if (dname !== lastDistrict) { lastDistrict = dname; districtShow = 3; }
+  // въезд в другой город — крупная надпись с его названием
+  const cityNow = landOf(Math.floor(player.x / TILE), Math.floor(player.y / TILE)) || (cityAt(Math.floor(player.x / TILE), Math.floor(player.y / TILE)));
+  if (cityNow && cityNow !== lastCity) {
+    if (lastCity !== undefined) showBig(cityNow.name.toUpperCase(), CITY_TITLE_COLORS[cityNow.kind] || '#ff5fa2', 3);
+    lastCity = cityNow;
+  }
   if (districtShow > 0) districtShow -= dt;
 }
 let districtShow = 0;
+let lastCity;
+const CITY_TITLE_COLORS = { old: '#ff5fa2', business: '#5fd0ff', resort: '#ffb347', suburb: '#8cff7a' };
 
 /* ===================== 25. ИНТЕРФЕЙС (HUD) ===================== */
 function hudText(str, x, y, size, color, align = 'left') {
@@ -6740,7 +7946,8 @@ function drawStar(cx, cy, r, fill, stroke) {
 
 // Радар: поворачивается вместе с камерой (вперёд — всегда вверх)
 function drawMinimap() {
-  const R = 90, cx = R + 20, cy = H - R - 20;
+  // на телефоне радар сверху слева (внизу слева — джойстик)
+  const R = IS_TOUCH ? 62 : 90, cx = R + (IS_TOUCH ? 12 : 20), cy = IS_TOUCH ? R + 12 : H - R - 20;
   const range = 1500, s = R / range;
   const ref = player.inCar || player;
   const rot = -cam.yaw - Math.PI / 2;
@@ -6764,6 +7971,8 @@ function drawMinimap() {
   for (const p of peds) if (p.kind === 'cop' && !p.dead && p.state === 'chase') dot(p.x, p.y, Math.floor(time * 6) % 2 ? '#f33' : '#33f', 3);
   for (const c of cars) if (c.chase) dot(c.x, c.y, Math.floor(time * 6) % 2 ? '#33f' : '#f33', 4);
   for (const p of peds) if (p.kind === 'gang' && p.hostile && !p.dead) dot(p.x, p.y, '#2f2', 2.5);
+  drawGpsOnMini(toMini);
+  if (typeof netDrawMini === 'function') netDrawMini(toMini, cx, cy, R);
   ctx.restore();
 
   // значки, прижатые к краю радара
@@ -6782,6 +7991,7 @@ function drawMinimap() {
   edgeIcon(LOC.marina.x, LOC.marina.y, '#22c5e0', '⚓');
   if (!mission) for (const def of MISSIONS) { const g = def.giver(); edgeIcon(g.x, g.y, '#fc0', '!'); }
   else if (mission.target) edgeIcon(mission.target.x, mission.target.y, mission.def.color, '●');
+  if (waypoint) edgeIcon(waypoint.x, waypoint.y, '#c64dff', '▼');
 
   // игрок — стрелка (направление относительно камеры)
   ctx.save();
@@ -6816,6 +8026,7 @@ function drawWorldLabels() {
   if (!ESTATE.inside) lab(estPx(60, 36).x, estPx(60, 36).y, 12, '⌂ МОЙ ДОМ', '#ffb347', 30, 5000);
   for (const b of buildings) if (b.label === 'ПОЛИЦИЯ' || b.label === 'ГАРАЖ') lab(b.x + b.w / 2, b.y + b.h / 2, b.h3d + 3, b.label, b.labelColor, 28, 3500);
   lab((GATE.x0 + GATE.x1 + 1) / 2 * TILE, AIR_Y0 * TILE, 13.2, 'АЭРОПОРТ «ЧАЙКА»', '#7fe0ff', 30, 4000);
+  if (waypoint) lab(waypoint.x, waypoint.y, 5 + Math.sin(time * 4) * 0.3, '▼ МЕТКА', '#d97bff', 30, 1e9);
   if (mission && mission.target) {
     const t = mission.target;
     lab(t.x, t.y, 4 + Math.sin(time * 5) * 0.3, '▼', mission.def.color, 38, 1e9);
@@ -6832,6 +8043,7 @@ function drawHUD() {
     ctx.fillRect(0, 0, W, H);
   }
   drawWorldLabels();
+  if (typeof netLabels === 'function') { netLabels(); netHud(); }
   // перекрестие прицела
   if (!p.dead && (!p.inCar || p.inCar.type === 'tank' || mouse.right) && (p.aiming || !WEAPONS[p.weapon].melee || p.inCar)) {
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
@@ -6845,12 +8057,12 @@ function drawHUD() {
     ctx.stroke();
   }
   // подсказка про захват мыши
-  if (document.pointerLockElement !== canvas && !paused) {
+  if (document.pointerLockElement !== canvas && !paused && !IS_TOUCH) {
     hudText('Кликните по экрану, чтобы управлять камерой мышью', W / 2, 40, 18, '#ffe680', 'center');
   }
   // радио
   if (p.inCar && Sound.STATIONS[Sound.station]) {
-    hudText('📻 ' + Sound.STATIONS[Sound.station].name + '  (R — сменить)', W - 30, H - 110, 15, '#ff9be0', 'right');
+    hudText('📻 ' + Sound.STATIONS[Sound.station].name + (IS_TOUCH ? '' : '  (R — сменить)'), IS_TOUCH ? W / 2 : W - 30, IS_TOUCH ? H - 14 : H - 110, 15, '#ff9be0', IS_TOUCH ? 'center' : 'right');
   }
   // время
   const hh = Math.floor(gameMinutes / 60) % 24, mm = Math.floor(gameMinutes % 60);
@@ -6907,7 +8119,7 @@ function drawHUD() {
     ctx.globalAlpha = 1;
   }
   // скорость
-  if (p.inCar) hudText(Math.round(Math.abs(p.inCar.speed) * S * 3.6) + ' км/ч', W - 30, H - 80, 20, '#fff', 'right');
+  if (p.inCar) hudText(Math.round(Math.abs(p.inCar.speed) * S * 3.6) + ' км/ч', IS_TOUCH ? W / 2 : W - 30, IS_TOUCH ? H - 36 : H - 80, 20, '#fff', IS_TOUCH ? 'center' : 'right');
   if (p.inCar && p.inCar.T.fly) {
     const pc = p.inCar;
     hudText('Высота: ' + Math.round(pc.alt) + ' м   Газ: ' + Math.round(pc.throttle * 100) + '%', W - 30, H - 135, 18, '#7fe0ff', 'right');
@@ -6972,7 +8184,7 @@ function drawHUD() {
   }
 
   // подсказки
-  if (!p.inCar && !p.dead && !p.jetpack) {
+  if (!p.inCar && !p.dead && !p.jetpack && !p.jack) {
     for (const c of cars) {
       if (!c.dead && !c.sinking && dist(c, p) < 80) { hudText('F — сесть в машину', W / 2, H / 2 + 70, 16, '#fff', 'center'); break; }
     }
@@ -6986,9 +8198,11 @@ function drawHUD() {
 /* ===================== 26. ГЛАВНЫЙ ЦИКЛ ===================== */
 let lastFrame = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
-  lastFrame = now;
-  if (started && !paused) update(dt * timeScale);
+  requestAnimationFrame(loop);      // сразу заказываем следующий кадр — даже если в этом будет ошибка, игра не замрёт
+  // время кадра не бывает отрицательным (метка кадра может быть чуть раньше старта)
+  const dt = clamp((now - lastFrame) / 1000, 0, 0.05) || 0;
+  lastFrame = Math.max(lastFrame, now);
+  if (started && !paused && !BigMap.open) update(dt * timeScale);
   if (!started) {                    // на стартовом экране — облёт вокруг героя
     time += dt;
     gameMinutes = 18.6 * 60;         // закат для заставки
@@ -6999,9 +8213,8 @@ function loop(now) {
   renderFrame();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  if (started) { drawHUD(); estateHUD(); }
+  if (started) { drawHUD(); estateHUD(); if (BigMap.open) drawBigMap(); }
   Sound.update();
-  requestAnimationFrame(loop);
 }
 
 /* ===================== 27. ЗАПУСК ===================== */
@@ -7024,8 +8237,8 @@ function init() {
   cam.ty = 1.6;
   lastDistrict = districtAt(player.x, player.y);
   // стартовое наполнение города
-  for (let i = 0; i < 30; i++) {
-    const s = findWalkSpot(player.x, player.y, 100, 1400);
+  for (let i = 0; i < 50; i++) {
+    const s = findWalkSpot(player.x, player.y, 120, 1200, undefined, 40);
     if (s) peds.push(makePed('civ', s.x, s.y));
   }
   for (let i = 0; i < 18; i++) {
@@ -7033,6 +8246,7 @@ function init() {
     if (s && !carNear(s.x, s.y, 120)) {
       const c = makeCar(choice(TRAFFIC_TYPES), s.x, s.y, s.dir * Math.PI / 2, 'ai');
       c.dir = s.dir;
+      c.lane = s.lane;
       c.speed = c.T.cruise;
       cars.push(c);
     }
@@ -7075,3 +8289,752 @@ function updateGate(dt) {
   }
   GATE.moving = GATE.open !== before;
 }
+
+/* ======================== bigmap.js ======================== */
+/* =====================================================================
+   БОЛЬШАЯ КАРТА (TAB) + МЕТКА + GPS-МАРШРУТ
+   TAB — открыть/закрыть, колёсико — масштаб, перетаскивание — сдвиг,
+   левый клик — поставить метку, правый клик — убрать метку.
+   ===================================================================== */
+const BigMap = { open: false, zoom: 1, cx: 0, cy: 0, drag: null, img: null, hover: null };
+let waypoint = null;          // { x, y } в пикселях мира
+let gpsPath = null;           // массив точек { x, y }
+let gpsTimer = 0;
+
+const BM_K = 4;               // пикселей картинки на клетку
+function buildBigMapImage() {
+  const c = document.createElement('canvas');
+  c.width = c.height = MAP_SIZE * BM_K;
+  const m = c.getContext('2d');
+  const colors = {
+    [T_WATER]: '#1d5a8a', [T_ROAD]: '#3b3c42', [T_WALK]: '#9a978c', [T_BUILD]: '#6d6a66', [T_GRASS]: '#4f8f3e',
+    [T_PATH]: '#bca97a', [T_LOT]: '#76767a', [T_SAND]: '#ead9a0', [T_RUNWAY]: '#2c2c30', [T_GATE]: '#ffcc33',
+    [T_ESTATE]: '#5ca84a', [T_PIER]: '#a0784a', [T_BRIDGE]: '#c9c9d2'
+  };
+  for (let ty = 0; ty < MAP_SIZE; ty++) for (let tx = 0; tx < MAP_SIZE; tx++) {
+    m.fillStyle = colors[tileAt(tx, ty)] || '#000';
+    m.fillRect(tx * BM_K, ty * BM_K, BM_K, BM_K);
+  }
+  // разметка дорог: тонкая жёлтая осевая
+  m.fillStyle = 'rgba(255,214,90,0.55)';
+  for (let ty = 0; ty < MAP_SIZE; ty++) for (let tx = 0; tx < MAP_SIZE; tx++) {
+    const i = ty * MAP_SIZE + tx, vs = vroad[i], hs = hroad[i];
+    if (vs >= 0 && hs >= 0) continue;
+    if (vs >= 0 && tx === vs + 2) m.fillRect(tx * BM_K - 0.5, ty * BM_K, 1, BM_K);
+    if (hs >= 0 && ty === hs + 2) m.fillRect(tx * BM_K, ty * BM_K - 0.5, BM_K, 1);
+  }
+  // крыши зданий своими цветами
+  const k = BM_K / TILE;
+  for (const b of buildings) {
+    m.fillStyle = shade(b.roof, -10);
+    m.fillRect(b.x * k, b.y * k, b.w * k, b.h * k);
+    m.strokeStyle = 'rgba(0,0,0,0.35)'; m.lineWidth = 0.6;
+    m.strokeRect(b.x * k, b.y * k, b.w * k, b.h * k);
+  }
+  for (const t of trees) { m.fillStyle = '#2d6a28'; m.fillRect(t.x * k - 1, t.y * k - 1, 2, 2); }
+  // холм над тоннелем — зелёный, эстакада — светлая полоса
+  for (const t of TUNNELS) for (let ty = t.a0; ty <= t.a1; ty++) for (let tx = t.x0; tx <= t.x1; tx++) {
+    if (map[ty * MAP_SIZE + tx] !== T_BUILD) continue;
+    const h = hillHeight(t, tx, ty);
+    m.fillStyle = h > 12 ? '#3d6e30' : h > 6 ? '#4a8a3a' : '#5a9a46';
+    m.fillRect(tx * BM_K, ty * BM_K, BM_K, BM_K);
+  }
+  for (const t of TUNNELS) { m.fillStyle = 'rgba(40,40,46,0.55)'; m.fillRect(t.b * BM_K, t.a0 * BM_K, ROAD_W * BM_K, (t.a1 - t.a0 + 1) * BM_K); }
+  for (const op of OVERPASSES) { m.fillStyle = '#b8b4aa'; m.fillRect(op.a0 * BM_K, op.b * BM_K, (op.a1 - op.a0 + 1) * BM_K, ROAD_W * BM_K); m.fillStyle = '#e8c23a'; m.fillRect(op.a0 * BM_K, (op.b + 2) * BM_K - 0.5, (op.a1 - op.a0 + 1) * BM_K, 1); }
+  if (typeof estateMini === 'function') estateMini(m, BM_K);
+  BigMap.img = c;
+}
+
+function bigMapScale() { return Math.min(W, H) * 0.94 / WORLD * BigMap.zoom; }
+function bmToScreen(x, y) { const s = bigMapScale(); return { x: W / 2 + (x - BigMap.cx) * s, y: H / 2 + (y - BigMap.cy) * s }; }
+function bmToWorld(sx, sy) { const s = bigMapScale(); return { x: BigMap.cx + (sx - W / 2) / s, y: BigMap.cy + (sy - H / 2) / s }; }
+function bmClamp() {
+  BigMap.zoom = clamp(BigMap.zoom, 1, 10);
+  BigMap.cx = clamp(BigMap.cx, 0, WORLD);
+  BigMap.cy = clamp(BigMap.cy, 0, WORLD);
+}
+
+function openBigMap() {
+  if (!BigMap.img) buildBigMapImage();
+  BigMap.open = true;
+  const ref = player.inCar || player;
+  BigMap.cx = ref.x; BigMap.cy = ref.y;
+  BigMap.zoom = 3;
+  bmClamp();
+  for (const k in keys) keys[k] = false;
+  mouse.down = false; mouse.right = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+function closeBigMap() {
+  BigMap.open = false;
+  BigMap.drag = null;
+  lockPointer();
+}
+
+function setWaypoint(x, y) {
+  waypoint = { x: clamp(x, 0, WORLD - 1), y: clamp(y, 0, WORLD - 1) };
+  gpsTimer = 0;
+  updateGps(0, true);
+  Sound.click();
+  showMessage('Метка поставлена — следуйте по фиолетовой линии', 2, '#d97bff');
+}
+function clearWaypoint() { waypoint = null; gpsPath = null; }
+
+/* ---------- GPS: поиск пути по клеткам (в ширину) ---------- */
+let gpsPrev = null, gpsQueue = null;
+function gpsPassable(t, car) {
+  if (car) return t === T_ROAD || t === T_BRIDGE || t === T_GATE || t === T_RUNWAY;
+  return t !== T_BUILD && t !== T_WATER;
+}
+function nearestPassable(tx, ty, car) {
+  for (let r = 0; r < 30; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+    const x = tx + dx, y = ty + dy;
+    if (x >= 0 && y >= 0 && x < MAP_SIZE && y < MAP_SIZE && gpsPassable(tileAt(x, y), car)) return { x, y };
+  }
+  return null;
+}
+function findGpsPath(fx, fy, tx, ty, car) {
+  const N = MAP_SIZE * MAP_SIZE;
+  if (!gpsPrev) { gpsPrev = new Int32Array(N); gpsQueue = new Int32Array(N); }
+  const a = nearestPassable(Math.floor(fx / TILE), Math.floor(fy / TILE), car);
+  const b = nearestPassable(Math.floor(tx / TILE), Math.floor(ty / TILE), car);
+  if (!a || !b) return null;
+  gpsPrev.fill(-1);
+  const s = a.y * MAP_SIZE + a.x, goal = b.y * MAP_SIZE + b.x;
+  let qh = 0, qt = 0;
+  gpsQueue[qt++] = s; gpsPrev[s] = s;
+  while (qh < qt) {
+    const cur = gpsQueue[qh++];
+    if (cur === goal) break;
+    const cx = cur % MAP_SIZE, cy = (cur / MAP_SIZE) | 0;
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + (d === 0 ? 1 : d === 2 ? -1 : 0), ny = cy + (d === 1 ? 1 : d === 3 ? -1 : 0);
+      if (nx < 0 || ny < 0 || nx >= MAP_SIZE || ny >= MAP_SIZE) continue;
+      const ni = ny * MAP_SIZE + nx;
+      if (gpsPrev[ni] !== -1 || !gpsPassable(map[ni], car)) continue;
+      gpsPrev[ni] = cur;
+      gpsQueue[qt++] = ni;
+    }
+  }
+  if (gpsPrev[goal] === -1) return null;
+  // путь от цели к старту, упрощаем — оставляем только повороты
+  const pts = [];
+  let cur = goal, lastDir = -1;
+  while (true) {
+    const p = gpsPrev[cur];
+    const dir = p === cur ? -2 : (p - cur);
+    if (dir !== lastDir) pts.push({ x: (cur % MAP_SIZE + 0.5) * TILE, y: (((cur / MAP_SIZE) | 0) + 0.5) * TILE });
+    lastDir = dir;
+    if (p === cur) break;
+    cur = p;
+  }
+  pts.reverse();
+  pts.push({ x: tx, y: ty });
+  return pts;
+}
+function updateGps(dt, force) {
+  if (!waypoint) return;
+  const ref = player.inCar || player;
+  if (distXY(ref.x, ref.y, waypoint.x, waypoint.y) < 160) {
+    clearWaypoint();
+    showMessage('Вы на месте!', 2, '#d97bff');
+    Sound.click();
+    return;
+  }
+  gpsTimer -= dt;
+  if (gpsTimer > 0 && !force) return;
+  gpsTimer = 1.2;
+  const car = !!(player.inCar && !player.inCar.T.boat && !player.inCar.T.fly);
+  if (player.inCar && (player.inCar.T.fly || player.inCar.T.boat)) { gpsPath = [{ x: ref.x, y: ref.y }, { x: waypoint.x, y: waypoint.y }]; return; }
+  gpsPath = findGpsPath(ref.x, ref.y, waypoint.x, waypoint.y, car) || [{ x: ref.x, y: ref.y }, { x: waypoint.x, y: waypoint.y }];
+  if (gpsPath.length) gpsPath[0] = { x: ref.x, y: ref.y };
+}
+function drawGpsOnMini(toMini) {
+  if (!gpsPath || gpsPath.length < 2) return;
+  ctx.strokeStyle = '#c64dff'; ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.beginPath();
+  const ref = player.inCar || player;
+  const p0 = toMini(ref.x, ref.y); ctx.moveTo(p0.x, p0.y);
+  for (let i = 1; i < gpsPath.length; i++) { const p = toMini(gpsPath[i].x, gpsPath[i].y); ctx.lineTo(p.x, p.y); }
+  ctx.stroke();
+}
+
+/* ---------- рисование большой карты ---------- */
+function drawBigMap() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = 'rgba(6,10,22,0.96)';
+  ctx.fillRect(0, 0, W, H);
+  const s = bigMapScale();
+  const o = bmToScreen(0, 0);
+  ctx.imageSmoothingEnabled = BigMap.zoom < 3;
+  ctx.drawImage(BigMap.img, o.x, o.y, WORLD * s, WORLD * s);
+  ctx.imageSmoothingEnabled = true;
+  ctx.strokeStyle = '#ff5fa2'; ctx.lineWidth = 2;
+  ctx.strokeRect(o.x, o.y, WORLD * s, WORLD * s);
+
+  // светофоры при сильном приближении
+  if (BigMap.zoom >= 5) for (const L of LIGHTS) {
+    const p = bmToScreen((L.vs + 2) * TILE, (L.hs + 2) * TILE);
+    if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) continue;
+    ctx.fillStyle = lightFor(L, true) === 'g' ? '#3f6' : '#f43';
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // GPS-маршрут
+  if (gpsPath && gpsPath.length > 1) {
+    ctx.strokeStyle = '#c64dff'; ctx.lineWidth = Math.max(3, s * TILE * 0.8); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    gpsPath.forEach((q, i) => { const p = bmToScreen(q.x, q.y); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // названия городов, мостов, тоннеля и эстакады
+  const label = (x, y, text, size, color) => {
+    const p = bmToScreen(x, y);
+    if (p.x < -200 || p.y < -50 || p.x > W + 200 || p.y > H + 50) return;
+    hudText(text, p.x, p.y, size, color, 'center');
+  };
+  const big = clamp(14 + BigMap.zoom * 3, 16, 34);
+  for (const C of CITIES) label((C.x0 + C.x1) / 2 * TILE, (C.y0 + C.y1) / 2 * TILE, C.name.toUpperCase(), big, '#fff');
+  if (BigMap.zoom >= 1.6) for (const br of BRIDGES) {
+    const a = (br.a0 + br.a1) / 2, b = br.b + 2;
+    label((br.ax === 'x' ? a : b) * TILE, (br.ax === 'x' ? b : a) * TILE - 14 / s, br.name, 13, '#ffe08a');
+  }
+  if (BigMap.zoom >= 1.6) {
+    for (const t of TUNNELS) label((t.b + 2) * TILE, (t.a0 + t.a1) / 2 * TILE, '⛰ ' + t.name, 13, '#9f9');
+    for (const op of OVERPASSES) label((op.a0 + op.a1) / 2 * TILE, (op.b - 1) * TILE, op.name, 13, '#9ff');
+  }
+  if (BigMap.zoom >= 1.6) label((RING.a + RING.b) / 2 * TILE + 0, (RING.a - 1.5) * TILE, 'КОЛЬЦЕВАЯ ДОРОГА', 13, '#ffd27a');
+
+  // значки
+  const icon = (x, y, c, t) => {
+    const p = bmToScreen(x, y);
+    ctx.fillStyle = c; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#000'; ctx.font = 'bold 12px Arial'; ctx.textAlign = 'center'; ctx.fillText(t, p.x, p.y + 4);
+  };
+  icon(LOC.shop.x, LOC.shop.y, '#3d5', '$');
+  icon(LOC.hospital.x, LOC.hospital.y, '#f66', 'H');
+  icon(LOC.airport.x, LOC.airport.y, '#7fe0ff', '✈');
+  icon(LOC.home.x, LOC.home.y, '#ff9f1a', '⌂');
+  icon(LOC.marina.x, LOC.marina.y, '#22c5e0', '⚓');
+  if (!mission) for (const def of MISSIONS) { const g = def.giver(); icon(g.x, g.y, '#fc0', '!'); }
+  else if (mission.target) icon(mission.target.x, mission.target.y, mission.def.color, '●');
+
+  // метка
+  if (waypoint) {
+    const p = bmToScreen(waypoint.x, waypoint.y);
+    ctx.fillStyle = '#c64dff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 9, p.y - 16); ctx.arc(p.x, p.y - 20, 9, Math.PI * 0.8, Math.PI * 2.2); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p.x, p.y - 20, 3.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  if (typeof netDrawBig === 'function') netDrawBig();
+  // игрок
+  const ref = player.inCar || player;
+  const pp = bmToScreen(ref.x, ref.y);
+  ctx.save(); ctx.translate(pp.x, pp.y); ctx.rotate(ref.angle);
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-8, -8); ctx.lineTo(-4, 0); ctx.lineTo(-8, 8); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+
+  // курсор: название места под ним
+  if (BigMap.hover) {
+    const w = bmToWorld(BigMap.hover.x, BigMap.hover.y);
+    if (w.x >= 0 && w.y >= 0 && w.x < WORLD && w.y < WORLD) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(BigMap.hover.x - 12, BigMap.hover.y); ctx.lineTo(BigMap.hover.x + 12, BigMap.hover.y);
+      ctx.moveTo(BigMap.hover.x, BigMap.hover.y - 12); ctx.lineTo(BigMap.hover.x, BigMap.hover.y + 12); ctx.stroke();
+      hudText(districtAt(w.x, w.y), BigMap.hover.x + 16, BigMap.hover.y - 10, 14, '#ffe', 'left');
+    }
+  }
+
+  // заголовок и подсказки
+  hudText('КАРТА', W / 2, 40, 30, '#ff5fa2', 'center');
+  hudText('Колёсико — приблизить  ·  Перетащить — двигать  ·  ЛКМ — поставить метку  ·  ПКМ — убрать метку  ·  TAB — закрыть',
+    W / 2, H - 18, 14, '#ddd', 'center');
+  if (waypoint) {
+    const d = Math.round(distXY(ref.x, ref.y, waypoint.x, waypoint.y) * S);
+    hudText('До метки: ' + (d > 1000 ? (d / 1000).toFixed(1) + ' км' : d + ' м'), W / 2, 66, 16, '#d97bff', 'center');
+  }
+}
+
+/* ---------- ввод (перехватываем раньше игры, пока карта открыта) ---------- */
+window.addEventListener('keydown', e => {
+  if (!started || paused) return;
+  if (e.code === 'Tab') {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.repeat) return;
+    BigMap.open ? closeBigMap() : openBigMap();
+    return;
+  }
+  if (!BigMap.open) return;
+  if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeBigMap(); return; }
+  if (e.code === 'Equal' || e.code === 'NumpadAdd') BigMap.zoom *= 1.3;
+  if (e.code === 'Minus' || e.code === 'NumpadSubtract') BigMap.zoom /= 1.3;
+  const step = 60 / bigMapScale();
+  if (e.code === 'KeyW' || e.code === 'ArrowUp') BigMap.cy -= step;
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') BigMap.cy += step;
+  if (e.code === 'KeyA' || e.code === 'ArrowLeft') BigMap.cx -= step;
+  if (e.code === 'KeyD' || e.code === 'ArrowRight') BigMap.cx += step;
+  bmClamp();
+  e.preventDefault(); e.stopImmediatePropagation();
+}, true);
+window.addEventListener('mousedown', e => {
+  if (!BigMap.open) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.button === 0) BigMap.drag = { x: e.clientX, y: e.clientY, cx: BigMap.cx, cy: BigMap.cy, moved: 0 };
+  if (e.button === 2) { clearWaypoint(); Sound.click(); }
+}, true);
+window.addEventListener('mousemove', e => {
+  if (!BigMap.open) return;
+  BigMap.hover = { x: e.clientX, y: e.clientY };
+  const d = BigMap.drag;
+  if (!d) return;
+  const s = bigMapScale();
+  d.moved = Math.max(d.moved, Math.hypot(e.clientX - d.x, e.clientY - d.y));
+  BigMap.cx = d.cx - (e.clientX - d.x) / s;
+  BigMap.cy = d.cy - (e.clientY - d.y) / s;
+  bmClamp();
+}, true);
+window.addEventListener('mouseup', e => {
+  if (!BigMap.open) return;
+  e.stopImmediatePropagation();
+  const d = BigMap.drag;
+  BigMap.drag = null;
+  if (e.button === 0 && d && d.moved < 6) {
+    const w = bmToWorld(e.clientX, e.clientY);
+    if (w.x >= 0 && w.y >= 0 && w.x < WORLD && w.y < WORLD) setWaypoint(w.x, w.y);
+  }
+}, true);
+window.addEventListener('wheel', e => {
+  if (!BigMap.open) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const before = bmToWorld(e.clientX, e.clientY);
+  BigMap.zoom *= e.deltaY < 0 ? 1.2 : 1 / 1.2;
+  bmClamp();
+  const after = bmToWorld(e.clientX, e.clientY);
+  BigMap.cx += before.x - after.x; BigMap.cy += before.y - after.y;
+  bmClamp();
+}, { capture: true, passive: false });
+window.addEventListener('contextmenu', e => { if (BigMap.open) e.preventDefault(); }, true);
+
+/* ======================== net.js ======================== */
+/* ===================================================================
+   ОНЛАЙН: игра с другом.
+   Работает на опубликованной странице игры: все, кто открыл её сейчас,
+   видят друг друга — пешком и в машинах, могут драться и стрелять.
+   Каждый игрок сообщает своё состояние (место, машину, здоровье),
+   остальные рисуют его. Прохожие и поток машин у каждого свои.
+   Без онлайна (файл на компьютере) игра работает как обычно.
+   =================================================================== */
+const NET = {
+  room: null, on: false, me: null, status: '', sendT: 0,
+  peers: new Map(),     // peer → { tgt, x, y, a, ghost, color, ... }
+  hitsOut: {},          // peer → сколько урона я нанёс ему (всего)
+  applied: {},          // peer → сколько урона от него я уже получил
+  name: '', joinedMsg: new Set()
+};
+const NET_COLORS = ['#2a6cff', '#18b85a', '#e8a317', '#b03cff', '#ff4d4d', '#18c8c8'];
+
+function netSetStatus(t, color) {
+  NET.status = t;
+  const el = document.getElementById('netStatus');
+  if (el) { el.textContent = t; el.style.color = color || '#9fe'; }
+}
+function netNum(v, lo, hi, def = 0) { return typeof v === 'number' && isFinite(v) ? clamp(v, lo, hi) : def; }
+function netStr(v, n) { return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '').slice(0, n) : ''; }
+function netColorFor(peer) { let h = 0; for (let i = 0; i < peer.length; i++) h = (h * 31 + peer.charCodeAt(i)) >>> 0; return NET_COLORS[h % NET_COLORS.length]; }
+
+function netInit() {
+  try { NET.name = localStorage.getItem('pa_nick') || ''; } catch (e) { NET.name = ''; }
+  const inp = document.getElementById('nickInput');
+  if (inp) {
+    inp.value = NET.name;
+    inp.addEventListener('input', () => { NET.name = netStr(inp.value, 16); try { localStorage.setItem('pa_nick', NET.name); } catch (e) {} });
+    inp.addEventListener('keydown', e => e.stopPropagation());
+  }
+  if (!(window.claude && typeof window.claude.use === 'function')) {
+    netSetStatus('Онлайн работает на опубликованной странице игры. Сейчас — одиночная игра.', '#aaa');
+    return;
+  }
+  netSetStatus('Подключение к онлайну…', '#ffd36b');
+  let done = false;
+  window.claude.use('room').then(room => {
+    done = true;
+    if (!room) { netSetStatus('Онлайн сейчас недоступен — одиночная игра.', '#aaa'); return; }
+    NET.room = room; NET.on = true;
+    netSetStatus('Онлайн включён. Друг откроет эту же страницу — и вы увидите друг друга.', '#7f7');
+    room.onPeers(ch => {
+      for (const p of ch.left) {
+        const q = NET.peers.get(p.peer);
+        if (q && started) showMessage((q.name || 'Друг') + ' вышел из игры', 3, '#fc6');
+        NET.peers.delete(p.peer);
+      }
+      for (const p of ch.peers) {
+        if (p.sameTab) { NET.me = p.peer; continue; }
+        if (p.kind !== 'viewer') continue;
+        netPeer(p);
+      }
+    }, () => { NET.on = false; netSetStatus('Онлайн отключён — одиночная игра.', '#aaa'); });
+    room.onConnection(ok => { if (NET.on) netSetStatus(ok ? 'Онлайн включён. Друг откроет эту же страницу — и вы увидите друг друга.' : 'Связь пропала, переподключаюсь…', ok ? '#7f7' : '#fc6'); });
+  }).catch(() => { done = true; netSetStatus('Онлайн сейчас недоступен — одиночная игра.', '#aaa'); });
+  setTimeout(() => { if (!done) netSetStatus('Онлайн не отвечает — пока одиночная игра.', '#aaa'); }, 15000);
+}
+
+// новое состояние другого игрока
+function netPeer(p) {
+  const pr = p.presence || {};
+  if (pr.g !== 1) return;                 // ещё не в игре (на стартовом экране)
+  let q = NET.peers.get(p.peer);
+  const car = pr.car && typeof pr.car === 'object' && CAR_TYPES[pr.car.t] ? pr.car : null;
+  const tgt = {
+    x: netNum(pr.x, 0, WORLD, WORLD / 2), y: netNum(pr.y, 0, WORLD, WORLD / 2), a: netNum(pr.a, -100, 100),
+    lvl: pr.lvl === 1 ? 1 : 0, mv: !!pr.mv, run: !!pr.run, aim: !!pr.aim, punch: !!pr.pu,
+    w: typeof pr.w === 'string' && WEAPONS[pr.w] ? pr.w : 'fists',
+    hp: netNum(pr.hp, 0, 1000, 100), dead: !!pr.dead,
+    car: car ? { t: car.t, c: netStr(car.c, 9) || '#888', a: netNum(car.a, -100, 100), sp: netNum(car.sp, -3000, 3000), alt: netNum(car.alt, 0, 2000), door: netNum(car.door, 0, 1) } : null
+  };
+  const name = netStr(pr.nm, 16) || 'Друг';
+  if (!q) {
+    q = { peer: p.peer, x: tgt.x, y: tgt.y, a: tgt.a, ca: tgt.car ? tgt.car.a : 0, alt: 0, anim: 0, ghost: null, color: netColorFor(p.peer), name, tgt, t: time };
+    NET.peers.set(p.peer, q);
+    // урон, нанесённый мне раньше (до того как я его увидел), не засчитываем
+    const h = pr.hit && typeof pr.hit === 'object' ? pr.hit : {};
+    NET.applied[p.peer] = NET.me ? netNum(h[NET.me], 0, 1e9) : 0;
+    if (started && !NET.joinedMsg.has(p.peer)) { NET.joinedMsg.add(p.peer); showMessage(name + ' в игре! Отмечен на радаре и карте.', 5, '#7f7'); Sound.click && Sound.click(); }
+  }
+  // прыжок на большое расстояние (возрождение) — без плавного полёта
+  if (Math.hypot(tgt.x - q.x, tgt.y - q.y) > 900) { q.x = tgt.x; q.y = tgt.y; }
+  q.tgt = tgt; q.name = name; q.t = time;
+  // урон от его ударов и пуль по мне
+  const hit = pr.hit && typeof pr.hit === 'object' ? pr.hit : null;
+  if (hit && NET.me) {
+    const total = netNum(hit[NET.me], 0, 1e9);
+    const prev = NET.applied[p.peer] || 0;
+    if (total > prev) {
+      const d = Math.min(total - prev, 200);
+      NET.applied[p.peer] = total;
+      if (started && !player.dead) {
+        if (player.inCar) hurtCar(player.inCar, d * 0.6, 'net'); else { hurtPlayer(d); spawnBlood(player.x, player.y, 4); }
+        cam.shake += 2;
+      }
+    } else if (total < prev) NET.applied[p.peer] = total;
+  }
+}
+
+// каждый кадр: сглаживаем движение друзей и шлём своё состояние
+function netTick(dt) {
+  if (!NET.on) return;
+  const k = Math.min(1, dt * 10);
+  for (const q of NET.peers.values()) {
+    const t = q.tgt;
+    q.x += (t.x - q.x) * k; q.y += (t.y - q.y) * k;
+    q.a += angDiff(q.a, t.a) * k;
+    if (t.car) {
+      q.ca += angDiff(q.ca, t.car.a) * k;
+      q.alt += (t.car.alt - q.alt) * k;
+      if (!q.ghost || q.ghost.type !== t.car.t) { q.ghost = makeCar(t.car.t, q.x, q.y, q.ca, 'net'); q.ghost.netGhost = true; }
+      const g = q.ghost;
+      g.x = q.x; g.y = q.y; g.angle = q.ca; g.speed = t.car.sp; g.color = t.car.c; g.alt = q.alt; g.doorOpen = t.car.door; g.lvl = t.lvl;
+      g.wheelRot += g.speed * S * dt / 0.35;
+    } else q.ghost = null;
+    if (t.mv) q.anim += dt * (t.run ? 14 : 9);
+  }
+  NET.sendT -= dt;
+  if (NET.sendT > 0) return;
+  NET.sendT = 1 / 15;
+  const p = player, c = p.inCar;
+  const st = {
+    g: started ? 1 : null, nm: NET.name || null,
+    x: Math.round(c ? c.x : p.x), y: Math.round(c ? c.y : p.y), a: +p.angle.toFixed(2), lvl: (c || p).lvl || 0,
+    mv: !!p.moving, run: !!p.running, aim: !!p.aiming, pu: p.punchT > 0 || (WEAPONS[p.weapon].melee && p.attackCd > WEAPONS[p.weapon].rate - 0.15),
+    w: p.weapon, hp: Math.round(p.hp), dead: !!p.dead,
+    car: c ? { t: c.type, c: c.color, a: +c.angle.toFixed(3), sp: Math.round(c.speed), alt: +(c.alt || 0).toFixed(1), door: +(c.doorOpen || 0).toFixed(2) } : null,
+    hit: Object.keys(NET.hitsOut).length ? NET.hitsOut : null
+  };
+  NET.room.presence(st).catch(() => {});
+}
+
+// попадание моей пули / удара по другу
+function netHitPeer(q, dmg) {
+  NET.hitsOut[q.peer] = Math.round(((NET.hitsOut[q.peer] || 0) + dmg) * 10) / 10;
+  if (!q.tgt.car) spawnBlood(q.x, q.y, 4); else spawnSparks(q.x, q.y, 4);
+  Sound.punch && Sound.punch();
+}
+function netBulletHit(b) {
+  if (!NET.on || b.owner !== 'player') return false;
+  for (const q of NET.peers.values()) {
+    if (q.tgt.dead) continue;
+    const r = q.tgt.car ? 22 : 11;
+    if (Math.abs(q.x - b.x) < r && Math.abs(q.y - b.y) < r) { netHitPeer(q, b.dmg); return true; }
+  }
+  return false;
+}
+function netMelee(src, angle, w) {
+  if (!NET.on) return false;
+  for (const q of NET.peers.values()) {
+    if (q.tgt.dead || q.tgt.car) continue;
+    const d = Math.hypot(q.x - src.x, q.y - src.y);
+    if (d < w.range + 10 && Math.abs(angDiff(angle, Math.atan2(q.y - src.y, q.x - src.x))) < 1.0) { netHitPeer(q, w.dmg); return true; }
+  }
+  return false;
+}
+function netExplosion(x, y, r, dmg) {
+  if (!NET.on) return;
+  for (const q of NET.peers.values()) {
+    if (q.tgt.dead) continue;
+    const d = Math.hypot(q.x - x, q.y - y);
+    if (d < r) NET.hitsOut[q.peer] = Math.round(((NET.hitsOut[q.peer] || 0) + dmg * (1 - d / r)) * 10) / 10;
+  }
+}
+
+/* ---------- рисование ---------- */
+function netDraw3D(env) {
+  if (!NET.on) return;
+  for (const q of NET.peers.values()) {
+    const t = q.tgt;
+    if (Math.hypot(q.x - player.x, q.y - player.y) > 4000) continue;
+    if (q.ghost) { drawCar3D(q.ghost, env); continue; }
+    const jacket = col(q.color);
+    if (t.dead) { drawDeadHuman(q.x, q.y, q.a, jacket, col(HERO.skin), col('#222')); continue; }
+    drawHuman3D({
+      x: q.x, y: q.y, angle: q.a, anim: q.anim, idle: time, moving: t.mv, run: t.run, kind: 'player', lvl: t.lvl,
+      body: col('#f0f0f0'), sleeve: jacket, jacket, skin: col('#c58c5c'), hair: col('#2a1a10'), pants: col('#26262e'), shoes: col('#111'),
+      scale: 1.02, weapon: t.w, aim: t.aim, punch: t.punch
+    });
+  }
+}
+function netLabels() {
+  if (!NET.on) return;
+  for (const q of NET.peers.values()) {
+    const d = Math.hypot(q.x - player.x, q.y - player.y);
+    if (d > 2500) continue;
+    const pr = projectToScreen(q.x, q.y, q.tgt.car ? 2.6 : 2.3);
+    if (!pr.visible) continue;
+    const sc = clamp(1.4 - pr.dist / 120, 0.6, 1.2);
+    hudText(q.name, pr.x, pr.y, 17 * sc, q.color, 'center');
+    // полоска здоровья
+    const w = 46 * sc, hp = clamp(q.tgt.hp / 100, 0, 1);
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(pr.x - w / 2, pr.y + 4, w, 5);
+    ctx.fillStyle = hp > 0.35 ? '#4f4' : '#f44'; ctx.fillRect(pr.x - w / 2, pr.y + 4, w * hp, 5);
+  }
+}
+function netDrawMini(toMini, cx, cy, R) {
+  if (!NET.on) return;
+  for (const q of NET.peers.values()) {
+    let m = toMini(q.x, q.y);
+    const dx = m.x - cx, dy = m.y - cy, d = Math.hypot(dx, dy);
+    if (d > R - 8) m = { x: cx + dx / d * (R - 8), y: cy + dy / d * (R - 8) };
+    ctx.fillStyle = q.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(m.x, m.y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+function netDrawBig() {
+  if (!NET.on) return;
+  for (const q of NET.peers.values()) {
+    const p = bmToScreen(q.x, q.y);
+    ctx.fillStyle = q.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.font = 'bold 14px Arial'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000';
+    ctx.strokeText(q.name, p.x, p.y - 14); ctx.fillStyle = '#fff'; ctx.fillText(q.name, p.x, p.y - 14);
+  }
+}
+function netHud() {
+  if (!NET.on || !started) return;
+  const n = NET.peers.size;
+  const txt = n ? '🌐 Онлайн: ' + (n + 1) + ' игрока' + (n > 0 ? ' — G: к другу' : '') : '🌐 Онлайн: ждём друга…';
+  hudText(txt, W / 2, IS_TOUCH ? H - 60 : 30, 16, n ? '#7f7' : '#fc6', 'center');
+}
+// G — переместиться к другу (если потерялись)
+function netGoToFriend() {
+  if (!NET.on || !NET.peers.size || player.dead) return;
+  let best = null;
+  for (const q of NET.peers.values()) if (!best || q.t > best.t) best = q;
+  const s = findRoadSpot(best.x, best.y, 40, 260, 40) || { x: best.x + 40, y: best.y };
+  if (player.inCar) exitCar(true);
+  player.x = s.x; player.y = s.y; player.lvl = best.tgt.lvl;
+  showMessage('Вы рядом с ' + best.name, 2, '#7f7');
+}
+window.addEventListener('keydown', e => { if (e.code === 'KeyG' && started && !paused && !BigMap.open) netGoToFriend(); });
+
+netInit();
+
+/* ======================== touch.js ======================== */
+/* =====================================================================
+   УПРАВЛЕНИЕ НА ТЕЛЕФОНЕ
+   Левый джойстик — ходьба и руль, правая половина экрана — камера (води пальцем),
+   кнопки справа меняются по ситуации: пешком, в машине, в самолёте/вертолёте, в лодке.
+   На компьютере ничего этого не видно.
+   ===================================================================== */
+// IS_TOUCH объявлен в render.js (он нужен ещё до загрузки этого файла)
+
+(function setupTouch() {
+  if (!IS_TOUCH) return;
+  document.body.classList.add('touch');
+  const ui = document.createElement('div');
+  ui.id = 'touchUI';
+  ui.innerHTML = `
+    <div id="tLook"></div>
+    <div id="tStick"><div id="tKnob"></div></div>
+    <div id="tPause" class="tbtn small">⏸</div>
+    <div id="tButtons">
+      <div class="tbtn big fire" data-act="fire">🔫<span>ОГОНЬ</span></div>
+      <div class="tbtn" data-act="aim">🎯<span>ЦЕЛЬ</span></div>
+      <div class="tbtn" data-key="KeyF">F<span id="tFlabel">СЕСТЬ</span></div>
+      <div class="tbtn" data-key="Space" id="tSpace">⬆<span id="tSpaceLabel">ТОРМОЗ</span></div>
+      <div class="tbtn" data-key="ShiftLeft" id="tShift">⬇<span>ВНИЗ</span></div>
+      <div class="tbtn" data-key="KeyE" id="tE">▶<span id="tElabel">ОРУЖИЕ</span></div>
+      <div class="tbtn" data-key="KeyQ" id="tQ">◀<span id="tQlabel">ОРУЖИЕ</span></div>
+      <div class="tbtn" data-key="KeyV" id="tV">👁<span>ВИД</span></div>
+      <div class="tbtn" data-key="KeyR" id="tR">📻<span>РАДИО</span></div>
+      <div class="tbtn" data-key="KeyG" id="tG">👥<span>К ДРУГУ</span></div>
+    </div>
+    <div id="tShop"></div>
+    <div id="tRotate">Поверни телефон горизонтально 📱↻</div>`;
+  document.body.appendChild(ui);
+  // на маленьком экране кнопка «ИГРАТЬ» — сразу под названием, без прокрутки
+  const sb = document.getElementById('startBtn'), story = document.querySelector('#startScreen .story');
+  if (sb && story) story.parentNode.insertBefore(sb, story);
+
+  // магазин: кнопки 1–8 появляются у «Арсенала»
+  const shop = document.getElementById('tShop');
+  for (let i = 1; i <= 8; i++) {
+    const b = document.createElement('div');
+    b.className = 'tbtn small'; b.textContent = i; b.dataset.key = 'Digit' + i;
+    shop.appendChild(b);
+  }
+
+  const press = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, key: code }));
+
+  // кнопки: нажатие = клавиша, отпускание = отпустить клавишу
+  ui.querySelectorAll('.tbtn').forEach(b => {
+    const start = e => {
+      e.preventDefault(); e.stopPropagation();
+      if (typeof Sound !== 'undefined') Sound.init();
+      b.classList.add('on');
+      if (b.id === 'tPause') { if (started) togglePause(); return; }
+      if (b.dataset.act === 'fire') mouse.down = true;
+      else if (b.dataset.act === 'aim') mouse.right = !mouse.right;
+      else if (b.dataset.key) press(b.dataset.key, true);
+    };
+    const end = e => {
+      e.preventDefault(); e.stopPropagation();
+      b.classList.remove('on');
+      if (b.dataset.act === 'fire') mouse.down = false;
+      else if (b.dataset.key) press(b.dataset.key, false);
+    };
+    b.addEventListener('touchstart', start, { passive: false });
+    b.addEventListener('touchend', end, { passive: false });
+    b.addEventListener('touchcancel', end, { passive: false });
+  });
+
+  // джойстик
+  const stick = document.getElementById('tStick'), knob = document.getElementById('tKnob');
+  let stickId = null, sx = 0, sy = 0;
+  const setDir = (dx, dy) => {
+    const t = 0.35;
+    keys.KeyW = dy < -t; keys.KeyS = dy > t; keys.KeyA = dx < -t; keys.KeyD = dx > t;
+    // далеко отклонил пешком — бег (в самолёте/вертолёте Shift — «вниз», там не трогаем)
+    if (!player.inCar) keys.ShiftLeft = Math.hypot(dx, dy) > 0.9;
+  };
+  stick.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (typeof Sound !== 'undefined') Sound.init();
+    const t = e.changedTouches[0], r = stick.getBoundingClientRect();
+    stickId = t.identifier; sx = r.left + r.width / 2; sy = r.top + r.height / 2;
+    moveStick(t);
+  }, { passive: false });
+  const moveStick = t => {
+    const R = stick.offsetWidth / 2;
+    let dx = (t.clientX - sx) / R, dy = (t.clientY - sy) / R;
+    const l = Math.hypot(dx, dy);
+    if (l > 1) { dx /= l; dy /= l; }
+    knob.style.transform = `translate(${dx * R * 0.6}px, ${dy * R * 0.6}px)`;
+    setDir(dx, dy);
+  };
+  const endStick = () => {
+    stickId = null;
+    knob.style.transform = '';
+    keys.KeyW = keys.KeyS = keys.KeyA = keys.KeyD = false;
+    if (!player.inCar) keys.ShiftLeft = false;
+  };
+
+  // камера: веди пальцем по правой части экрана
+  const look = document.getElementById('tLook');
+  let lookId = null, lx = 0, ly = 0;
+  look.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (typeof Sound !== 'undefined') Sound.init();
+    const t = e.changedTouches[0];
+    lookId = t.identifier; lx = t.clientX; ly = t.clientY;
+  }, { passive: false });
+
+  window.addEventListener('touchmove', e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === stickId) moveStick(t);
+      else if (t.identifier === lookId && started && !paused) {
+        cam.yaw += (t.clientX - lx) * 0.006 * settings.sens;
+        cam.pitch = clamp(cam.pitch + (t.clientY - ly) * 0.005 * settings.sens, -0.3, 1.2);
+        cam.lastLook = time;
+        lx = t.clientX; ly = t.clientY;
+      }
+    }
+    if (started) e.preventDefault();
+  }, { passive: false });
+  const touchEnd = e => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === stickId) endStick();
+      if (t.identifier === lookId) lookId = null;
+    }
+  };
+  window.addEventListener('touchend', touchEnd);
+  window.addEventListener('touchcancel', touchEnd);
+
+  // при старте — во весь экран и горизонтально (где браузер разрешает)
+  document.getElementById('startBtn').addEventListener('click', () => {
+    const el = document.documentElement;
+    try { const r = (el.requestFullscreen || el.webkitRequestFullscreen || (() => null)).call(el); if (r && r.catch) r.catch(() => {}); } catch (e) { /* нет полноэкранного режима */ }
+    try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) { /* не поддерживается */ }
+  });
+
+  // чит-коды на телефоне: поле ввода в меню паузы (русские буквы переводятся в латинские по раскладке)
+  const RU = 'ЙЦУКЕНГШЩЗФЫВАПРОЛДЯЧСМИТЬ', EN = 'QWERTYUIOPASDFGHJKLZXCVBNM';
+  const box = document.createElement('div');
+  box.id = 'tCheat';
+  box.innerHTML = '<input id="tCheatIn" placeholder="чит-код, например SDFG" autocomplete="off"><button id="tCheatBtn">ВВЕСТИ</button>';
+  document.querySelector('#pauseScreen .panel').appendChild(box);
+  box.addEventListener('click', e => e.stopPropagation());
+  document.getElementById('tCheatBtn').addEventListener('click', () => {
+    const inp = document.getElementById('tCheatIn');
+    for (const ch of inp.value.toUpperCase()) {
+      const i = RU.indexOf(ch);
+      const l = i >= 0 ? EN[i] : ch;
+      if (l >= 'A' && l <= 'Z') handleCheatLetter(l);
+    }
+    inp.value = '';
+    togglePause();
+  });
+
+  // подписи и видимость кнопок по ситуации
+  const $ = id => document.getElementById(id);
+  const show = (id, on) => { $(id).style.display = on ? '' : 'none'; };
+  setInterval(() => {
+    ui.style.display = started ? '' : 'none';
+    const c = player.inCar, T = c && c.T;
+    const air = T && T.fly, boat = T && T.boat;
+    $('tFlabel').textContent = c ? 'ВЫЙТИ' : (typeof estateHint === 'function' && estateHint()) ? 'ДЕЙСТВИЕ' : 'СЕСТЬ';
+    show('tSpace', !!c);
+    $('tSpaceLabel').textContent = air ? 'ВВЕРХ' : 'ТОРМОЗ';
+    show('tShift', !!air);
+    $('tQlabel').textContent = c ? 'ФАРЫ' : 'ОРУЖИЕ';
+    $('tElabel').textContent = c ? ((c.type === 'police' || c.type === 'ambulance') ? 'СИРЕНА' : 'СИГНАЛ') : 'ОРУЖИЕ';
+    show('tQ', !air && !boat); show('tE', !air && !boat);
+    show('tV', !!c); show('tR', !!c);
+    shop.style.display = shopOpen ? '' : 'none';
+  }, 250);
+})();

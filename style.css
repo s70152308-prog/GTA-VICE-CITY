@@ -133,3 +133,75 @@ html, body {
   color: #999;
   font-size: 13px;
 }
+
+/* ===================== ТЕЛЕФОН: сенсорное управление ===================== */
+body.touch { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.touch .overlay { overflow-y: auto; touch-action: pan-y; align-items: flex-start; }
+body.touch .panel { margin: 12px auto; padding: 18px 16px; max-width: 94vw; }
+body.touch .panel h1 { font-size: 34px; }
+body.touch .controls { font-size: 12px; }
+.mobileOnly { display: none; }
+body.touch .mobileOnly { display: grid; }
+body.touch .desktopOnly { display: none; }
+#touchUI { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+#tLook { position: absolute; left: 40%; top: 0; right: 0; bottom: 0; pointer-events: auto; }
+#tStick {
+  position: absolute; left: max(18px, env(safe-area-inset-left)); bottom: 22px;
+  width: 140px; height: 140px; border-radius: 50%; pointer-events: auto;
+  background: radial-gradient(circle, rgba(255,255,255,0.10), rgba(255,255,255,0.04));
+  border: 2px solid rgba(255,255,255,0.35);
+}
+#tKnob {
+  position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px 0 0 -31px; border-radius: 50%;
+  background: rgba(255,95,162,0.75); border: 2px solid #fff; box-shadow: 0 0 14px rgba(255,95,162,0.8);
+}
+#tButtons {
+  position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 16px;
+  display: grid; grid-template-columns: repeat(3, 62px); gap: 8px; direction: rtl; pointer-events: none;
+}
+.tbtn {
+  pointer-events: auto; direction: ltr; width: 62px; height: 62px; border-radius: 16px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(10,12,30,0.55); border: 2px solid rgba(255,255,255,0.45); color: #fff;
+  font: bold 20px Arial, sans-serif; text-shadow: 0 1px 2px #000;
+}
+.tbtn span { font-size: 9px; margin-top: 2px; letter-spacing: 0.5px; }
+.tbtn.on { background: rgba(255,95,162,0.7); transform: scale(0.94); }
+.tbtn.big { grid-row: span 2; height: 132px; }
+.tbtn.fire { background: rgba(200,30,40,0.55); }
+.tbtn.small { width: 44px; height: 44px; font-size: 18px; border-radius: 12px; }
+#tPause { position: absolute; left: 150px; top: 10px; }
+#tShop { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: none; }
+#tRotate {
+  display: none; position: fixed; inset: 0; z-index: 50; background: rgba(5,5,20,0.92); color: #fff;
+  font: bold 22px Arial, sans-serif; align-items: center; justify-content: center; text-align: center; padding: 30px;
+}
+@media (orientation: portrait) { body.touch #tRotate { display: flex; } }
+#tCheat { display: none; margin-top: 12px; gap: 8px; justify-content: center; }
+body.touch #tCheat { display: flex; }
+#tCheat input { flex: 1; max-width: 220px; padding: 10px; border-radius: 10px; border: 2px solid #ff5fa2; background: #111; color: #fff; font-size: 16px; }
+#tCheat button { padding: 10px 14px; border-radius: 10px; border: 0; background: #ff5fa2; color: #fff; font-weight: bold; }
+@media (max-height: 420px) {
+  #tStick { width: 120px; height: 120px; bottom: 14px; }
+  .tbtn { width: 54px; height: 54px; font-size: 18px; }
+  #tButtons { grid-template-columns: repeat(3, 54px); gap: 6px; bottom: 10px; }
+  .tbtn.big { height: 114px; }
+}
+
+/* стартовый экран прокручивается, если окно невысокое — кнопка «ИГРАТЬ» всегда доступна */
+.overlay { overflow-y: auto; align-items: safe center; }
+.overlay .panel { margin: auto; max-height: none; }
+@media (max-height: 820px) {
+  body:not(.touch) .panel { padding: 18px 26px; }
+  body:not(.touch) .panel h1 { font-size: 38px; }
+  body:not(.touch) .story { margin-bottom: 8px; font-size: 13px; }
+  body:not(.touch) .controls { font-size: 12px; }
+  body:not(.touch) .controls div { padding-top: 3px; padding-bottom: 3px; }
+}
+#startBtn { position: sticky; bottom: 8px; z-index: 2; }
+
+/* онлайн: имя и статус на стартовом экране */
+#netBox { margin: 10px auto 12px; padding: 10px 12px; max-width: 460px; border: 2px solid #2a6cff; border-radius: 10px; background: rgba(20, 40, 90, 0.45); }
+#netBox .netTitle { color: #8fb8ff; font-weight: bold; font-size: 15px; margin-bottom: 6px; }
+#nickInput { width: 100%; max-width: 260px; padding: 8px 10px; border-radius: 8px; border: 2px solid #2a6cff; background: #0d0d18; color: #fff; font-size: 16px; text-align: center; user-select: text; }
+#netStatus { margin-top: 6px; font-size: 13px; color: #9fe; }
